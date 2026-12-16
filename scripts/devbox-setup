@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 STARTUP_FILE="$HOME/.config/devbox/startup"
+LAST_STARTUP_FILE="$HOME/.local/state/devbox/last-startup"
 
 usage() {
   cat <<'USAGE'
@@ -11,7 +12,7 @@ Usage:
   devbox-setup github [--with-token]  Authenticate with GitHub (token is read from stdin)
   devbox-setup tailscale [--hostname NAME] [--auth-key KEY | --auth-key-stdin]
   devbox-setup ssh --key PUBLIC_KEY [--disable-password-auth]
-  devbox-setup startup [herdr|tmux|off|status]
+  devbox-setup startup [herdr|tmux|on|off|status]
                                       Toggle auto-attach to herdr or tmux on SSH/login
 
 The SSH command adds a validated public key for regular OpenSSH logins (ssh
@@ -175,9 +176,11 @@ disable_password_ssh() {
     fi
 
     sudo install -o root -g root -m 0644 "$candidate" "$dropin"
+    local sshd_effective=""
     if ! sudo sshd -t ||
-      ! sudo sshd -T | grep -qx 'passwordauthentication no' ||
-      ! sudo sshd -T | grep -qx 'kbdinteractiveauthentication no'; then
+      ! sshd_effective="$(sudo sshd -T)" ||
+      ! grep -qx 'passwordauthentication no' <<<"$sshd_effective" ||
+      ! grep -qx 'kbdinteractiveauthentication no' <<<"$sshd_effective"; then
       if [[ -n $backup ]]; then
         sudo install -o root -g root -m 0644 "$backup" "$dropin"
       else
@@ -218,34 +221,110 @@ setup_ssh() {
   fi
 }
 
-current_startup_mode() {
-  local mode=""
-  if [[ -r $STARTUP_FILE ]]; then
-    IFS= read -r mode <"$STARTUP_FILE" || true
+read_startup_file() {
+  local path="$1" value=""
+  if [[ -r $path ]]; then
+    IFS= read -r value <"$path" || true
   fi
-  case "$mode" in
-    herdr|tmux) printf '%s' "$mode" ;;
-    *) printf 'off' ;;
+  case "$value" in
+    herdr|tmux) printf '%s' "$value" ;;
+    *) return 1 ;;
   esac
 }
 
-setup_startup() {
-  (( $# <= 1 )) || die "usage: devbox-setup startup [herdr|tmux|off|status]"
-  local mode="${1:-}"
+current_startup_mode() {
+  read_startup_file "$STARTUP_FILE" || printf 'off'
+}
 
-  if [[ $mode == "status" ]]; then
-    echo "Startup auto-attach: $(current_startup_mode)"
+startup_usage() {
+  cat <<'USAGE'
+Usage:
+  devbox startup [herdr|tmux|on|off|status]
+
+Toggle automatic multiplexer attach on SSH/login shells (off by default).
+
+Modes:
+  (none)    Open interactive picker (Off, Herdr, tmux)
+  herdr     Auto-attach Herdr on new SSH/login shells
+  tmux      Auto-attach tmux on new SSH/login shells
+  on        Re-enable the previous mode (or pick herdr/tmux if none saved)
+  off       Disable auto-attach (plain Bash shell on SSH/login)
+  status    Print the current setting
+
+One-off bypass for a single shell:
+  DEVBOX_NO_MULTIPLEXER=1   Skip both Herdr and tmux
+  DEVBOX_NO_HERDR=1         Skip Herdr
+  DEVBOX_NO_TMUX=1          Skip tmux
+USAGE
+}
+
+warn_if_bashrc_missing_startup_hook() {
+  if [[ -f $HOME/.bashrc ]] && ! grep -q '\.config/devbox/startup' "$HOME/.bashrc"; then
+    echo "Warning: ~/.bashrc does not have the DevBox startup hook yet. Run 'devbox update' so new shells pick up this setting." >&2
+  fi
+}
+
+ensure_startup_hook_script() {
+  local dst="$HOME/.config/devbox/startup.sh"
+  [[ -e $dst ]] && return 0
+  local repo_root="${DEVBOX_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+  local src="$repo_root/configs/shell/devbox-startup"
+  if [[ -f $src ]]; then
+    mkdir -p "${dst%/*}"
+    install -m 0644 "$src" "$dst"
+  fi
+}
+
+enable_startup_mode() {
+  local mode="$1"
+  mkdir -p "${STARTUP_FILE%/*}" "${LAST_STARTUP_FILE%/*}"
+  ensure_startup_hook_script
+  printf '%s\n' "$mode" >"$STARTUP_FILE"
+  printf '%s\n' "$mode" >"$LAST_STARTUP_FILE"
+  if ! command -v "$mode" >/dev/null 2>&1; then
+    echo "Warning: '$mode' is not currently on PATH." >&2
+  fi
+  warn_if_bashrc_missing_startup_hook
+  echo "✓ Startup auto-attach set to $mode (applies to new SSH/login shells)"
+}
+
+resolve_default_startup_mode() {
+  local saved=""
+  if saved="$(read_startup_file "$LAST_STARTUP_FILE")"; then
+    printf '%s' "$saved"
     return 0
   fi
+  if command -v herdr >/dev/null 2>&1; then
+    printf 'herdr'
+  elif command -v tmux >/dev/null 2>&1; then
+    printf 'tmux'
+  else
+    printf 'herdr'
+  fi
+}
+
+setup_startup() {
+  (( $# <= 1 )) || die "usage: devbox startup [herdr|tmux|on|off|status]"
+  local mode="${1:-}"
+
+  case "$mode" in
+    -h|--help|help)
+      startup_usage
+      return 0
+      ;;
+    status)
+      echo "Startup auto-attach: $(current_startup_mode)"
+      return 0
+      ;;
+  esac
 
   if [[ -z $mode ]]; then
     local current
     current="$(current_startup_mode)"
-    echo "Current startup auto-attach: $current"
     if command -v gum >/dev/null 2>&1 && [[ -t 0 || -r /dev/tty ]]; then
       local choice
-      choice="$(gum choose "Off (plain shell)" "Herdr" "tmux" \
-        --height 5 --header "Auto-attach on SSH/login")" || return 0
+      choice="$(gum choose "Off (plain shell)" "Herdr" "tmux" "<< Cancel" \
+        --height 6 --header "Auto-attach on SSH/login (current: $current)")" || return 0
       case "$choice" in
         "Off"*) mode="off" ;;
         Herdr) mode="herdr" ;;
@@ -253,26 +332,32 @@ setup_startup() {
         *) return 0 ;;
       esac
     else
+      echo "Current startup auto-attach: $current"
       mode="$(prompt "Auto-attach on SSH/login (off/herdr/tmux) [$current]: ")"
       mode="${mode:-$current}"
     fi
   fi
 
   case "$mode" in
-    off)
+    off|disable)
+      local previous
+      previous="$(current_startup_mode)"
+      if [[ $previous == "herdr" || $previous == "tmux" ]]; then
+        mkdir -p "${LAST_STARTUP_FILE%/*}"
+        printf '%s\n' "$previous" >"$LAST_STARTUP_FILE"
+      fi
       rm -f "$STARTUP_FILE"
       echo "✓ Startup auto-attach disabled (plain shell on SSH/login)"
+      warn_if_bashrc_missing_startup_hook
+      ;;
+    on|enable)
+      enable_startup_mode "$(resolve_default_startup_mode)"
       ;;
     herdr|tmux)
-      mkdir -p "$(dirname "$STARTUP_FILE")"
-      printf '%s\n' "$mode" >"$STARTUP_FILE"
-      if ! command -v "$mode" >/dev/null 2>&1; then
-        echo "Warning: '$mode' is not currently on PATH." >&2
-      fi
-      echo "✓ Startup auto-attach set to $mode (applies to new SSH/login shells)"
+      enable_startup_mode "$mode"
       ;;
     *)
-      die "unknown startup mode: $mode (expected: herdr, tmux, off, status)"
+      die "unknown startup mode: $mode (expected: herdr, tmux, on, off, status)"
       ;;
   esac
 }
@@ -290,10 +375,18 @@ interactive_setup() {
   elif confirm "Authenticate with GitHub?"; then
     setup_github
   fi
-  if command -v tailscale >/dev/null 2>&1 && tailscale ip -4 >/dev/null 2>&1; then
+  local ts_installed=0 ts_connected=0
+  if command -v tailscale >/dev/null 2>&1; then
+    ts_installed=1
+    if tailscale ip -4 >/dev/null 2>&1; then
+      ts_connected=1
+    fi
+  fi
+  if (( ts_connected )); then
     echo "✓ Tailscale is already connected"
-  elif command -v tailscale >/dev/null 2>&1 && confirm "Connect Tailscale and enable Tailscale SSH?"; then
+  elif (( ts_installed )) && confirm "Connect Tailscale and enable Tailscale SSH?"; then
     setup_tailscale
+    ts_connected=1
   fi
   if authorized_keys_has_valid_key; then
     echo "✓ An SSH public key is already installed"
@@ -303,11 +396,14 @@ interactive_setup() {
   local startup_mode
   startup_mode="$(current_startup_mode)"
   if [[ $startup_mode != "off" ]]; then
-    echo "✓ Login auto-attach is set to $startup_mode (change with: devbox setup startup)"
+    echo "✓ Login auto-attach is set to $startup_mode (change with: devbox startup)"
+    if confirm "Change or disable login auto-attach?"; then
+      setup_startup
+    fi
   elif confirm "Auto-attach Herdr or tmux automatically on SSH login?"; then
     setup_startup
   fi
-  if command -v tailscale >/dev/null 2>&1 && ! tailscale ip -4 >/dev/null 2>&1; then
+  if (( ts_installed && ! ts_connected )); then
     echo
     echo "Tailscale is installed but not connected. Run: sudo tailscale up"
     echo "(devbox-setup tailscale with an auth key can do this for you.)"

@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-command -v devbox-setup >/dev/null 2>&1 || {
-  echo "devbox-setup is not installed. Run the full DevBox installer first." >&2
-  exit 1
-}
+# shellcheck source=bin/devbox-sub/common.sh
+source "$DEVBOX_PATH/bin/devbox-sub/common.sh"
+
+setup_bin="$(resolve_devbox_setup)"
 
 if (( $# == 0 )); then
-  echo "DevBox service onboarding — connects Git, GitHub, Tailscale, and SSH."
+  echo "DevBox service onboarding — connects Git, GitHub, Tailscale, SSH, and login startup."
   echo "Each step is optional; press Ctrl+C or answer no to skip the rest."
   echo
 fi
 
-exec devbox-setup "$@"
+exec "$setup_bin" "$@"

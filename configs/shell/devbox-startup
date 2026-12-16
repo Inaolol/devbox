@@ -1,0 +1,16 @@
+# Managed by DevBox (refreshed by `devbox update`).
+# Toggle with: devbox startup [herdr|tmux|on|off|status]
+if [[ -z ${HERDR_ENV:-} && -z ${HERDR_PANE_ID:-} && -z ${TMUX:-} &&
+      -z ${DEVBOX_NO_MULTIPLEXER:-} && ${TERM:-dumb} != "dumb" &&
+      -t 0 && -t 1 && -r $HOME/.config/devbox/startup ]]; then
+  IFS= read -r _devbox_startup <"$HOME/.config/devbox/startup" || true
+  case "$_devbox_startup" in
+    herdr)
+      [[ -z ${DEVBOX_NO_HERDR:-} ]] && command -v herdr >/dev/null 2>&1 && herdr
+      ;;
+    tmux)
+      [[ -z ${DEVBOX_NO_TMUX:-} ]] && command -v tmux >/dev/null 2>&1 && { tmux attach 2>/dev/null || tmux new-session -s Work; }
+      ;;
+  esac
+  unset _devbox_startup
+fi
