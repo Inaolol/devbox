@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+
+# devbox-setup: arg validation, TS_AUTHKEY env passing, multi-line SSH key rejection, startup toggles.
+if grep -qF -- '--auth-key=$auth_key' "$ROOT/scripts/devbox-setup"; then
+  echo "Tailscale auth key must not be passed as a command argument" >&2
+  exit 1
+fi
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  HOME="$work/home"
+  mkdir -p "$work/bin" "$HOME"
+  cat >"$work/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == "env" ]] && { shift; env "$@"; } || "$@"
+STUB
+  cat >"$work/bin/tailscale" <<'STUB'
+#!/usr/bin/env bash
+printf '%s|%s\n' "${TS_AUTHKEY:-}" "$*" >"$DEVBOX_TS_CALL"
+STUB
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/herdr"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/tmux"
+  chmod +x "$work/bin/sudo" "$work/bin/tailscale" "$work/bin/herdr" "$work/bin/tmux"
+  export DEVBOX_TS_CALL="$work/ts.call" HOME
+
+  ! PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" git --name 2>/dev/null
+  ! PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" ssh --key $'ssh-ed25519 AAAA\nextra' 2>/dev/null
+  printf 'tskey-secret\n' | PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" tailscale --hostname srv1 --auth-key-stdin >/dev/null
+  grep -qx 'tskey-secret|up --ssh --accept-routes --hostname=srv1' "$work/ts.call"
+
+  [[ "$(PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" startup status)" == "Startup auto-attach: off" ]]
+  PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" startup herdr >/dev/null
+  test -f "$HOME/.config/devbox/startup.sh"
+  [[ $(cat "$HOME/.config/devbox/startup") == "herdr" ]]
+  PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" startup tmux >/dev/null
+  [[ $(cat "$HOME/.config/devbox/startup") == "tmux" ]]
+  PATH="$work/bin:$PATH" bash "$ROOT/scripts/devbox-setup" startup off >/dev/null
+  [[ ! -e $HOME/.config/devbox/startup ]]
+  ! bash "$ROOT/scripts/devbox-setup" startup screen >/dev/null 2>&1
+)
+
+# bin/devbox CLI, menu.sh, help, setup forwarding, startup toggles.
+! grep -q 'header\.sh' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q 'show_header()' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q '"Doctor"' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q '"Startup"' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q 'gum choose' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q 'bootstrap.sh' "$ROOT/bin/devbox-sub/update.sh"
+"$ROOT/bin/devbox" help | grep -q 'devbox doctor'
+"$ROOT/bin/devbox" help | grep -q 'devbox startup'
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  HOME="$work/home"
+  mkdir -p "$work/bin" "$HOME"
+  ln -s "$ROOT/scripts/devbox-setup" "$work/bin/devbox-setup"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/herdr"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/tmux"
+  chmod +x "$work/bin/herdr" "$work/bin/tmux"
+  export HOME PATH="$work/bin:$PATH"
+
+  "$ROOT/bin/devbox" setup --help | grep -q -- '--auth-key-stdin'
+  "$ROOT/bin/devbox" startup --help | grep -q 'devbox startup'
+  "$ROOT/bin/devbox" startup on >/dev/null
+  [[ $(cat "$HOME/.config/devbox/startup") == "herdr" ]]
+  "$ROOT/bin/devbox" startup tmux >/dev/null
+  [[ $(cat "$HOME/.config/devbox/startup") == "tmux" ]]
+  "$ROOT/bin/devbox" startup off >/dev/null
+  "$ROOT/bin/devbox" startup on >/dev/null
+  [[ $(cat "$HOME/.config/devbox/startup") == "tmux" ]]
+  "$ROOT/bin/devbox" startup disable >/dev/null
+  [[ ! -e $HOME/.config/devbox/startup ]]
+  "$ROOT/bin/devbox" startup enable >/dev/null
+  [[ $(cat "$HOME/.config/devbox/startup") == "tmux" ]]
+  printf '# plain\n' >"$HOME/.bashrc"
+  "$ROOT/bin/devbox" startup herdr 2>&1 >/dev/null | grep -q 'devbox update'
+  ! "$ROOT/bin/devbox" startup screen >/dev/null 2>&1
+)
+
+# devbox install & devbox remove subcommands.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  HOME="$work/home"
+  devbox_root="$work/devbox"
+  mkdir -p "$devbox_root/bin/devbox-sub" "$devbox_root/scripts" "$work/bin" "$HOME"
+  cp "$ROOT/bin/devbox" "$devbox_root/bin/devbox"
+  cp "$ROOT/bin/devbox-sub/"*.sh "$devbox_root/bin/devbox-sub/"
+  cp "$ROOT/scripts/lib.sh" "$devbox_root/scripts/lib.sh"
+  printf '\nfind_mise() { command -v mise; }\n' >>"$devbox_root/scripts/lib.sh"
+  cat >"$devbox_root/install.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$INSTALL_CALLS"
+STUB
+  cat >"$work/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SUDO_CALLS"
+STUB
+  cat >"$work/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$MISE_CALLS"
+STUB
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/gum"
+  chmod +x "$devbox_root/install.sh" "$work/bin/sudo" "$work/bin/mise" "$work/bin/gum"
+  export HOME INSTALL_CALLS="$work/install.calls" SUDO_CALLS="$work/sudo.calls" MISE_CALLS="$work/mise.calls"
+
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install tailscale
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install configs
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install all
+  grep -qx -- '--only tailscale' "$INSTALL_CALLS"
+  grep -qx -- '--only ai' "$INSTALL_CALLS"
+  grep -qx -- '--only configs' "$INSTALL_CALLS"
+  grep -qx -- '--with-ai --with-tailscale' "$INSTALL_CALLS"
+
+  set +e
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install bogus >/dev/null 2>&1
+  rc_inst=$?
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove bogus >/dev/null 2>&1
+  rc_rem=$?
+  set -e
+  (( rc_inst == 2 && rc_rem == 2 ))
+
+  printf 'y\n' | PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale >/dev/null
+  grep -qx 'apt-get purge -y tailscale' "$SUDO_CALLS"
+  grep -qx 'WITHOUT_TAILSCALE=1' "$HOME/.config/devbox/config"
+
+  printf 'y\n' | PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove ai >/dev/null
+  grep -qx 'unuse --global pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
+  grep -qx 'WITHOUT_AI=1' "$HOME/.config/devbox/config"
+)
+
+# devbox doctor & devbox status: healthy sandboxed run exits 0; missing referenced startup.sh exits 1.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  HOME="$work/home"
+  mkdir -p "$work/bin" "$HOME/.config/devbox" "$HOME/.ssh" "$HOME/.local/state/devbox/migrations"
+  for cmd in systemctl id git gh tailscale mise herdr tmux nvim starship gum; do
+    cat >"$work/bin/$cmd" <<STUB
+#!/usr/bin/env bash
+case "$cmd:\${1:-}" in
+  id:*) echo "docker" ;;
+  tailscale:ip) echo "100.64.0.1" ;;
+  git:config) echo "dev@example.test" ;;
+esac
+exit 0
+STUB
+    chmod +x "$work/bin/$cmd"
+  done
+  printf 'ID=ubuntu\nPRETTY_NAME="Ubuntu 24.04"\n' >"$work/os-release"
+  printf 'PATH DEFAULT=/usr/bin:@{HOME}/.local/share/mise/shims\n' >"$work/pam_env.conf"
+  printf 'PasswordAuthentication no\n' >"$work/00-devbox-key-only.conf"
+  printf 'ssh-ed25519 AAAA user@test\n' >"$HOME/.ssh/authorized_keys"
+  printf 'source "$HOME/.config/devbox/startup.sh"\n' >"$HOME/.bashrc"
+  printf '# startup.sh\n' >"$HOME/.config/devbox/startup.sh"
+  : >"$HOME/.local/state/devbox/installed"
+  for m in "$ROOT/migrations"/*.sh; do
+    : >"$HOME/.local/state/devbox/migrations/${m##*/}"
+  done
+
+  export HOME PATH="$work/bin:$PATH" OS_RELEASE_FILE="$work/os-release" OS_ARCHITECTURE="amd64" \
+    PAM_ENV_FILE="$work/pam_env.conf" SSHD_KEY_ONLY_CONF="$work/00-devbox-key-only.conf"
+
+  "$ROOT/bin/devbox" status --help | grep -q 'devbox doctor'
+  healthy_out="$("$ROOT/bin/devbox" doctor)"
+  for sec in "System & Services" "Shell & Multiplexer" "Onboarding" "DevBox State" "Summary: 0 errors, 0 warnings"; do
+    grep -q "$sec" <<<"$healthy_out"
+  done
+
+  rm -f "$HOME/.config/devbox/startup.sh"
+  set +e
+  broken_out="$("$ROOT/bin/devbox" status 2>&1)"
+  rc_doc=$?
+  set -e
+  (( rc_doc == 1 ))
+  grep -q 'Suggested actions:' <<<"$broken_out"
+  grep -q 'devbox install configs' <<<"$broken_out"
+)

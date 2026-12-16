@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+
+# Logging: 0600 log file, output capture, Last output tail on failure, and end/fail markers.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  export DEVBOX_INSTALL_LOG_FILE="$work/logs/install.log"
+  export DRY_RUN=0
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  install_start_log
+  [[ $(stat -c %a "$work/logs/install.log") == "600" ]]
+  run printf '%s\n' 'hidden output' >/dev/null 2>&1
+  grep -qx 'hidden output' "$work/logs/install.log"
+
+  set +e
+  fail_out="$(run sh -c 'echo boom-detail; exit 3' 2>&1)"
+  status=$?
+  set -e
+  (( status == 3 ))
+  grep -q 'Last output:' <<<"$fail_out"
+  grep -q 'boom-detail' <<<"$fail_out"
+
+  install_end_log >/dev/null
+  grep -q '=== Devbox install started:' "$work/logs/install.log"
+  grep -q '=== Devbox install completed:' "$work/logs/install.log"
+  install_fail_log 3 "false" 2>/dev/null
+  grep -q '=== Devbox install FAILED (exit 3)' "$work/logs/install.log"
+)
+
+# sudo auth: run sudo runs sudo -v before output redirection; require_sudo handles -n, -v, and failure.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  export DEVBOX_INSTALL_LOG_FILE="$work/install.log"
+  export DRY_RUN=0
+  authenticated=0
+  sudo() {
+    if [[ $1 == "-v" ]]; then
+      authenticated=1
+      return 0
+    fi
+    (( authenticated == 1 )) || return 42
+    "$@"
+  }
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  run sudo true >/dev/null 2>&1
+)
+(
+  sudo() { [[ $1 == "-n" ]]; }
+  export DRY_RUN=0
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  require_sudo
+)
+(
+  calls="$(mktemp)"
+  trap 'rm -f "$calls"' EXIT
+  sudo() { printf '%s\n' "$1" >>"$calls"; [[ $1 != "-n" ]]; }
+  export DRY_RUN=0
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  require_sudo 2>/dev/null
+  grep -qx -- "-v" "$calls"
+)
+(
+  sudo() { return 1; }
+  export DRY_RUN=0
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  ! require_sudo 2>/dev/null
+)
+
+# ensure_apt_updated runs apt-get update once until APT_REPOS_DIRTY=1.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  export DRY_RUN=0 DEVBOX_INSTALL_LOG_FILE=""
+  updates="$work/updates"
+  sudo() { [[ $1 == "apt-get" && $2 == "update" ]] && echo "update" >>"$updates"; return 0; }
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  ensure_apt_updated
+  ensure_apt_updated
+  (( $(wc -l <"$updates") == 1 ))
+  # shellcheck disable=SC2034
+  APT_REPOS_DIRTY=1
+  ensure_apt_updated
+  ensure_apt_updated
+  (( $(wc -l <"$updates") == 2 ))
+)
+
+# setup_apt_repos: dry-run, parallel downloads with keyring dedup, and atomic rollback on failure.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  export DRY_RUN=1 DEVBOX_INSTALL_LOG_FILE="" APT_REPOS_DIRTY=0
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  setup_apt_repos \
+    "Repo A|https://ex.test/a.gpg|$work/k/a.gpg|$work/s/a.list|deb a" \
+    "Repo B|https://ex.test/a.gpg|$work/k/a.gpg|$work/s/b.list|deb b" >"$work/dry.out"
+  (( APT_REPOS_DIRTY == 1 ))
+  (( $(grep -c '^+ download ' "$work/dry.out") == 1 ))
+  (( $(grep -c '^+ write ' "$work/dry.out") == 2 ))
+  [[ ! -e $work/s/a.list && ! -e $work/s/b.list ]]
+
+  export DRY_RUN=0 APT_REPOS_DIRTY=0
+  curl() {
+    local url="" out=""
+    while (( $# )); do
+      case "$1" in
+        -o) out="$2"; shift 2 ;;
+        http*) url="$1"; shift ;;
+        *) shift ;;
+      esac
+    done
+    [[ $url != *"/fail.gpg" ]] || return 22
+    printf '%s\n' "$url" >>"$work/curl.urls"
+    printf 'key:%s\n' "$url" >"$out"
+  }
+  sudo() {
+    if [[ $1 == "-n" || $1 == "-v" ]]; then return 0; fi
+    if [[ $1 == "install" ]]; then
+      shift
+      if [[ $1 == "-m" && $2 == "0755" && $3 == "-d" ]]; then
+        shift 3; mkdir -p "$@"
+      else
+        local src="" dest=""
+        while (( $# )); do
+          case "$1" in
+            -o|-g|-m) shift 2 ;;
+            *) if [[ -z $src ]]; then src="$1"; else dest="$1"; fi; shift ;;
+          esac
+        done
+        mkdir -p "${dest%/*}"
+        cp "$src" "$dest"
+      fi
+    fi
+  }
+
+  setup_apt_repos \
+    "Repo One|https://ex.test/one.gpg|$work/k/one.gpg|$work/s/one.list|deb one" \
+    "Repo One B|https://ex.test/one.gpg|$work/k/one.gpg|$work/s/oneb.list|deb oneb" \
+    "Repo Two|https://ex.test/two.asc|$work/k/two.asc|$work/s/two.list|deb two" >/dev/null
+  (( APT_REPOS_DIRTY == 1 ))
+  (( $(wc -l <"$work/curl.urls") == 2 ))
+  grep -qx 'key:https://ex.test/one.gpg' "$work/k/one.gpg"
+  grep -qx 'key:https://ex.test/two.asc' "$work/k/two.asc"
+  grep -qx 'deb one' "$work/s/one.list"
+  grep -qx 'deb oneb' "$work/s/oneb.list"
+  grep -qx 'deb two' "$work/s/two.list"
+
+  APT_REPOS_DIRTY=0
+  ! setup_apt_repos \
+    "Ok Repo|https://ex.test/ok.gpg|$work/k2/ok.gpg|$work/s2/ok.list|deb ok" \
+    "Fail Repo|https://ex.test/fail.gpg|$work/k2/fail.gpg|$work/s2/fail.list|deb fail" >/dev/null 2>&1
+  (( APT_REPOS_DIRTY == 0 ))
+  [[ ! -e $work/s2/ok.list && ! -e $work/s2/fail.list && ! -e $work/k2/ok.gpg ]]
+)
+
+# load_devbox_config / set_devbox_config_flag: ignores comments/invalid values, atomic write, dry-run no-op.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  export DEVBOX_CONFIG_FILE="$work/devbox/config"
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+
+  load_devbox_config
+  (( DEVBOX_CFG_WITHOUT_AI == 0 && DEVBOX_CFG_WITHOUT_TAILSCALE == 0 ))
+
+  mkdir -p "$work/devbox"
+  printf '# comment\nWITHOUT_AI=invalid\nWITHOUT_TAILSCALE=1\n# WITHOUT_AI=1\nUNKNOWN_KEY=1\n' >"$DEVBOX_CONFIG_FILE"
+  load_devbox_config
+  (( DEVBOX_CFG_WITHOUT_AI == 0 && DEVBOX_CFG_WITHOUT_TAILSCALE == 1 ))
+
+  DRY_RUN=1 set_devbox_config_flag WITHOUT_AI 1
+  grep -q 'WITHOUT_AI=invalid' "$DEVBOX_CONFIG_FILE"
+
+  DRY_RUN=0 set_devbox_config_flag WITHOUT_AI 1
+  grep -qx 'WITHOUT_AI=1' "$DEVBOX_CONFIG_FILE"
+  grep -qx 'WITHOUT_TAILSCALE=1' "$DEVBOX_CONFIG_FILE"
+  [[ $(find "$work/devbox" -maxdepth 1 -type f | wc -l) == "1" ]]
+
+  ! set_devbox_config_flag BAD_KEY 1 2>/dev/null
+  ! set_devbox_config_flag WITHOUT_AI 2 2>/dev/null
+)
+
+# OS detection tests (independent of host).
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  export OS_ARCHITECTURE=amd64
+
+  printf 'ID=ubuntu\nVERSION_ID="24.04"\nUBUNTU_CODENAME=noble\nPRETTY_NAME="Ubuntu 24.04 LTS"\n' >"$work/ubuntu"
+  OS_RELEASE_FILE="$work/ubuntu" detect_supported_os
+  [[ $OS_ID == "ubuntu" && $OS_CODENAME == "noble" ]]
+
+  printf 'ID=debian\nVERSION_ID="12"\nVERSION_CODENAME=bookworm\nPRETTY_NAME="Debian 12"\n' >"$work/debian12"
+  OS_RELEASE_FILE="$work/debian12" detect_supported_os
+  [[ $OS_ID == "debian" && $OS_CODENAME == "bookworm" ]]
+
+  printf 'ID=debian\nVERSION_ID="13"\nVERSION_CODENAME=trixie\nPRETTY_NAME="Debian 13"\n' >"$work/debian13"
+  OS_RELEASE_FILE="$work/debian13" detect_supported_os
+  [[ $OS_ID == "debian" && $OS_CODENAME == "trixie" ]]
+
+  for bad_case in "i386:$work/debian13" "amd64:$work/debian11" "amd64:$work/opensuse"; do
+    printf 'ID=debian\nVERSION_ID="11"\nVERSION_CODENAME=bullseye\n' >"$work/debian11"
+    printf 'ID=opensuse-leap\nVERSION_ID="15.6"\nVERSION_CODENAME=leap\n' >"$work/opensuse"
+    OS_ARCHITECTURE="${bad_case%%:*}"
+    if OS_RELEASE_FILE="${bad_case#*:}" detect_supported_os 2>/dev/null; then
+      echo "detect_supported_os must reject ${bad_case}" >&2
+      exit 1
+    fi
+  done
+)

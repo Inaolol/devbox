@@ -41,12 +41,15 @@ By default, SSH opens a plain Bash shell. DevBox does not hijack your login unle
 Turn automatic attachment on or off anytime:
 
 ```bash
-devbox setup startup          # interactive picker (off, herdr, or tmux)
-devbox setup startup herdr    # auto-attach Herdr on SSH/login
-devbox setup startup tmux     # auto-attach tmux on SSH/login
-devbox setup startup off      # back to a plain shell
-devbox setup startup status   # print the current setting
+devbox startup                # interactive picker (off, herdr, or tmux)
+devbox startup herdr          # auto-attach Herdr on SSH/login
+devbox startup tmux           # auto-attach tmux on SSH/login
+devbox startup on             # re-enable the previous mode (or pick herdr/tmux)
+devbox startup off            # back to a plain shell
+devbox startup status         # print the current setting
 ```
+
+(`devbox setup startup` also works.)
 
 To skip auto-attach for a single shell when it is turned on, set `DEVBOX_NO_MULTIPLEXER=1` (or `DEVBOX_NO_HERDR=1` / `DEVBOX_NO_TMUX=1`).
 
@@ -65,7 +68,7 @@ devbox setup git
 devbox setup github
 devbox setup tailscale
 devbox setup ssh --key "ssh-ed25519 AAAA..."
-devbox setup startup herdr
+devbox startup herdr          # or: devbox setup startup herdr
 ```
 
 The same command is on `PATH` as `devbox-setup`.
@@ -94,6 +97,8 @@ Available flags:
 ```text
 --without-ai
 --without-tailscale
+--with-ai
+--with-tailscale
 --only base
 --only docker
 --only tailscale
@@ -109,9 +114,11 @@ Available flags:
 Run `devbox` with no arguments for the interactive menu, or call a subcommand directly:
 
 ```bash
+devbox doctor                 # check services, shell/multiplexer, onboarding, and state (alias: status)
 devbox setup                  # onboarding or subcommands (git, github, tailscale, ssh, startup)
-devbox install tailscale      # install Tailscale, or pass 'all' to re-run all defaults
-devbox remove tailscale       # remove Tailscale
+devbox startup [mode]         # toggle SSH/login auto-attach (herdr, tmux, on, off, status)
+devbox install [component]    # install tailscale, ai, configs, or all (includes AI & Tailscale)
+devbox remove [component]     # remove tailscale or ai (persists opt-out in ~/.config/devbox/config)
 devbox update                 # pull the latest DevBox and update managed packages
 devbox help                   # show command reference
 ```
@@ -139,7 +146,9 @@ cls        clear terminal
 
 Run `devbox update` or re-run the bootstrap command. Updates pull the latest `master` branch, run any pending one-time migrations in `~/.local/state/devbox/migrations`, and update managed packages.
 
-Updates leave your Git identity, GitHub login, Tailscale state, SSH keys, startup toggle, and custom configs alone. Only `~/.config/herdr/config.toml`, `~/.config/tmux/tmux.conf`, and `~/.config/starship.toml` get refreshed, always with timestamped backups and a diff of what changed. Pass `--only configs` if you want to reset all managed configs instead.
+`~/.config/devbox/config` persists `WITHOUT_AI` and `WITHOUT_TAILSCALE` preferences set via installer flags (`--without-ai`, `--without-tailscale`, `--with-ai`, `--with-tailscale`) or `devbox remove [ai|tailscale]`, and `devbox update` respects them. Re-enable anytime with `devbox install ai`, `devbox install tailscale`, or `devbox install all`.
+
+Updates leave your Git identity, GitHub login, Tailscale state, SSH keys, startup toggle, and custom configs alone. Only `~/.config/herdr/config.toml`, `~/.config/tmux/tmux.conf`, `~/.config/starship.toml`, and `~/.config/devbox/startup.sh` get refreshed, always with timestamped backups and a diff of what changed. Pass `devbox install configs` (or `--only configs`) if you want to reset all managed configs instead.
 
 ## Security
 
