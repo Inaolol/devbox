@@ -1,28 +1,25 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-confirm_action() {
-  if command -v gum >/dev/null 2>&1; then
-    gum confirm "$1"
-  else
-    local answer
-    printf '%s [y/N] ' "$1"
-    IFS= read -r answer
-    [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
-  fi
-}
+# shellcheck source=bin/devbox-sub/common.sh
+source "$DEVBOX_PATH/bin/devbox-sub/common.sh"
+# shellcheck source=scripts/lib.sh
+source "$DEVBOX_PATH/scripts/lib.sh"
 
 app="${1:-}"
 
 if [[ -z $app ]]; then
+  require_gum
   choice="$(gum choose \
     "Tailscale      Remove Tailscale from this server" \
+    "AI CLIs        Remove AI CLIs and opt out on updates" \
     "<< Back        " \
-    --height 4 --header "Remove optional components")" || exit 0
+    --height 5 --header "Remove optional components")" || exit 0
 
   case "$choice" in
     ""|"<< Back"*) exit 0 ;;
     "Tailscale"*) app="tailscale" ;;
+    "AI CLIs"*) app="ai" ;;
   esac
 fi
 
@@ -34,11 +31,22 @@ case "$app" in
     sudo tailscale down 2>/dev/null || true
     sudo systemctl disable tailscaled 2>/dev/null || true
     sudo apt-get purge -y tailscale
-    echo "Tailscale removed."
+    set_devbox_config_flag WITHOUT_TAILSCALE 1
+    echo "Tailscale removed (WITHOUT_TAILSCALE=1 saved to $DEVBOX_CONFIG_FILE)."
+    ;;
+  ai)
+    echo "This removes DevBox AI CLIs (pi, opencode, claude-code, codex, antigravity-cli, hunk) and opts out of AI tools on future updates (node stays installed)."
+    confirm_action "Continue removing AI CLI tools?" || exit 0
+    set_devbox_config_flag WITHOUT_AI 1
+    mise_bin="$(find_mise)"
+    if [[ -n $mise_bin ]]; then
+      "$mise_bin" unuse --global pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk
+    fi
+    echo "AI CLI tools removed (WITHOUT_AI=1 saved to $DEVBOX_CONFIG_FILE)."
     ;;
   *)
     echo "devbox remove: unknown component '$app'" >&2
-    echo "Try: tailscale" >&2
+    echo "Try: tailscale, ai" >&2
     exit 2
     ;;
 esac

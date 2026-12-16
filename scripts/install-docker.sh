@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-setup_docker_apt_repo() {
+docker_apt_repo_specs() {
   local docker_base_url="https://download.docker.com/linux/${OS_ID}"
-  ensure_apt_keyring \
-    "Adding Docker APT keyring" \
-    "${docker_base_url}/gpg" \
-    /etc/apt/keyrings/docker.asc
-  ensure_apt_source \
-    "Adding Docker APT repository" \
-    /etc/apt/sources.list.d/docker.list \
-    "deb [arch=${OS_ARCHITECTURE} signed-by=/etc/apt/keyrings/docker.asc] ${docker_base_url} ${OS_CODENAME} stable"
+  printf '%s\n' \
+    "Adding Docker APT repository|${docker_base_url}/gpg|/etc/apt/keyrings/docker.asc|/etc/apt/sources.list.d/docker.list|deb [arch=${OS_ARCHITECTURE} signed-by=/etc/apt/keyrings/docker.asc] ${docker_base_url} ${OS_CODENAME} stable"
+}
+
+setup_docker_apt_repo() {
+  local -a specs=()
+  mapfile -t specs < <(docker_apt_repo_specs)
+  setup_apt_repos "${specs[@]}"
 }
 
 configure_docker_daemon() {
@@ -46,7 +46,9 @@ install_docker() {
 
   install_apt_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   configure_docker_daemon
-  run_step "Enabling Docker service" sudo systemctl enable --now docker
+  if (( ${DRY_RUN:-0} == 1 )) || ! { systemctl is-enabled --quiet docker 2>/dev/null && systemctl is-active --quiet docker 2>/dev/null; }; then
+    run_step "Enabling Docker service" sudo systemctl enable --now docker
+  fi
   if ! id -nG "$USER" | grep -qw docker; then
     run_step "Adding $USER to docker group" sudo usermod -aG docker "$USER"
   fi
@@ -54,15 +56,20 @@ install_docker() {
 }
 
 remove_conflicting_docker_packages() {
-  local package
+  local status pkg
+  status="$(dpkg-query -W -f='${db:Status-Abbrev}' docker-ce 2>/dev/null || true)"
+  if [[ $status == "ii "* ]]; then
+    return 0
+  fi
+
   local -a installed_conflicts=()
   local -a conflicts=(docker.io docker-compose docker-doc podman-docker containerd runc)
 
-  for package in "${conflicts[@]}"; do
-    if dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^ii '; then
-      installed_conflicts+=("$package")
+  while IFS=$'\t' read -r pkg status; do
+    if [[ $status == "ii "* ]]; then
+      installed_conflicts+=("$pkg")
     fi
-  done
+  done < <(dpkg-query -W -f='${Package}\t${db:Status-Abbrev}\n' "${conflicts[@]}" 2>/dev/null || true)
 
   if (( ${#installed_conflicts[@]} > 0 )); then
     log "Removing packages that conflict with Docker CE: ${installed_conflicts[*]}"

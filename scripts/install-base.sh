@@ -25,7 +25,11 @@ EOF
 configure_ssh_command_path() {
   local pam_env="/etc/security/pam_env.conf"
   [[ -f $pam_env ]] || return 0
+  if grep -q 'mise/shims' "$pam_env"; then
+    return 0
+  fi
   if grep -qE '^PATH[[:space:]]' "$pam_env"; then
+    warn "$pam_env already defines PATH without ~/.local/share/mise/shims; non-interactive SSH commands like 'herdr --remote' may not find mise tools."
     return 0
   fi
 
@@ -51,7 +55,9 @@ install_base() {
   log "Installing base packages"
   install_apt_packages ca-certificates curl git gnupg unzip xz-utils rsync build-essential jq openssh-server
   run mkdir -p "$HOME/projects"
-  run_step "Enabling OpenSSH service" sudo systemctl enable --now ssh
+  if (( ${DRY_RUN:-0} == 1 )) || ! { systemctl is-enabled --quiet ssh 2>/dev/null && systemctl is-active --quiet ssh 2>/dev/null; }; then
+    run_step "Enabling OpenSSH service" sudo systemctl enable --now ssh
+  fi
   configure_ssh_keepalive
   configure_ssh_command_path
 }

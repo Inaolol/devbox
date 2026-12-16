@@ -1,25 +1,30 @@
 #!/usr/bin/env bash
 
-install_services() {
-  log "Installing DevBox CLI and service onboarding"
-
-  local target_dir="$HOME/.local/bin"
-  run mkdir -p "$target_dir"
-  run install -m 0755 "$REPO_ROOT/scripts/devbox-setup" "$target_dir/devbox-setup"
-
-  if (( ${DRY_RUN:-0} == 1 )); then
-    echo "+ write the devbox CLI wrapper and install devbox-setup"
-    return
-  fi
-
+_write_devbox_wrapper() {
+  local dest="$1" target="$2"
   {
     printf '#!/usr/bin/env bash\n'
     printf 'export DEVBOX_PATH=%q\n' "$REPO_ROOT"
     # Expand DEVBOX_PATH and "$@" when the wrapper runs, not during install.
     # shellcheck disable=SC2016
-    printf 'exec "$DEVBOX_PATH/bin/devbox" "$@"\n'
-  } >"$target_dir/devbox"
-  chmod 0755 "$target_dir/devbox"
+    printf 'exec "%s" "$@"\n' "$target"
+  } >"$dest"
+  chmod 0755 "$dest"
+}
+
+install_services() {
+  log "Installing DevBox CLI and service onboarding"
+
+  local target_dir="$HOME/.local/bin"
+  run mkdir -p "$target_dir"
+
+  if (( ${DRY_RUN:-0} == 1 )); then
+    echo "+ write the devbox and devbox-setup CLI wrappers"
+    return
+  fi
+
+  _write_devbox_wrapper "$target_dir/devbox" '$DEVBOX_PATH/bin/devbox'
+  _write_devbox_wrapper "$target_dir/devbox-setup" '$DEVBOX_PATH/scripts/devbox-setup'
   log "Installed the devbox CLI. Run 'devbox' to manage onboarding and updates."
 
   # Onboarding is first-install work. Updates refresh this helper without
@@ -55,6 +60,8 @@ install_services() {
     DEVBOX_SETUP_GH_TOKEN DEVBOX_SETUP_TS_AUTH_KEY DEVBOX_SETUP_TS_HOST \
     DEVBOX_SETUP_SSH_KEY
 
-  log "Run 'devbox-setup' from a terminal to connect GitHub, Tailscale, and SSH."
-  warn "Password SSH remains enabled unless you explicitly run: devbox-setup ssh --key 'PUBLIC_KEY' --disable-password-auth"
+  if (( ${DEVBOX_UPDATE:-0} == 0 )); then
+    log "Run 'devbox-setup' from a terminal to connect GitHub, Tailscale, and SSH."
+    warn "Password SSH remains enabled unless you explicitly run: devbox-setup ssh --key 'PUBLIC_KEY' --disable-password-auth"
+  fi
 }

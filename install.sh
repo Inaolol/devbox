@@ -3,6 +3,8 @@ set -Eeuo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ONLY=""
+CLI_WITHOUT_AI=""
+CLI_WITHOUT_TAILSCALE=""
 WITHOUT_AI=0
 WITHOUT_TAILSCALE=0
 DRY_RUN=0
@@ -15,7 +17,9 @@ Usage: ./install.sh [options]
 
 Options:
   --only COMPONENT       Install one component: base, docker, tailscale, terminal, ai, configs, services
+  --with-ai              Include AI command line tools (overrides saved preference)
   --without-ai           Skip AI command line tools
+  --with-tailscale       Include Tailscale (overrides saved preference)
   --without-tailscale    Skip Tailscale
   --dry-run              Print commands without executing them
   -h, --help             Show help
@@ -33,8 +37,10 @@ while (( $# > 0 )); do
       ONLY="$2"
       shift 2
       ;;
-    --without-ai) WITHOUT_AI=1; shift ;;
-    --without-tailscale) WITHOUT_TAILSCALE=1; shift ;;
+    --with-ai) CLI_WITHOUT_AI=0; shift ;;
+    --without-ai) CLI_WITHOUT_AI=1; shift ;;
+    --with-tailscale) CLI_WITHOUT_TAILSCALE=0; shift ;;
+    --without-tailscale) CLI_WITHOUT_TAILSCALE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -66,6 +72,9 @@ fi
 export REPO_ROOT DRY_RUN DEVBOX_UPDATE
 # shellcheck source=scripts/lib.sh
 source "$REPO_ROOT/scripts/lib.sh"
+load_devbox_config
+WITHOUT_AI="${CLI_WITHOUT_AI:-$DEVBOX_CFG_WITHOUT_AI}"
+WITHOUT_TAILSCALE="${CLI_WITHOUT_TAILSCALE:-$DEVBOX_CFG_WITHOUT_TAILSCALE}"
 detect_supported_os
 require_non_root
 require_sudo
@@ -149,11 +158,13 @@ fi
 APT_REPOS_PREPARED=0
 if [[ -z $ONLY ]] && command -v curl >/dev/null 2>&1; then
   log "Preparing APT repositories"
-  setup_docker_apt_repo
+  repo_specs=()
+  mapfile -t -O "${#repo_specs[@]}" repo_specs < <(docker_apt_repo_specs)
   if (( WITHOUT_TAILSCALE == 0 )); then
-    setup_tailscale_apt_repo
+    mapfile -t -O "${#repo_specs[@]}" repo_specs < <(tailscale_apt_repo_specs)
   fi
-  setup_terminal_apt_repos
+  mapfile -t -O "${#repo_specs[@]}" repo_specs < <(terminal_apt_repo_specs)
+  setup_apt_repos "${repo_specs[@]}"
   APT_REPOS_PREPARED=1
 fi
 
@@ -186,6 +197,17 @@ done
 if (( DRY_RUN == 0 )); then
   mkdir -p "$STATE_DIR"
   touch "$INSTALL_MARKER"
+  if [[ -z $ONLY ]]; then
+    set_devbox_config_flag WITHOUT_AI "$WITHOUT_AI"
+    set_devbox_config_flag WITHOUT_TAILSCALE "$WITHOUT_TAILSCALE"
+    if (( DEVBOX_UPDATE == 0 )); then
+      mark_migrations_applied
+    fi
+  elif [[ $ONLY == "tailscale" ]]; then
+    set_devbox_config_flag WITHOUT_TAILSCALE 0
+  elif [[ $ONLY == "ai" ]]; then
+    set_devbox_config_flag WITHOUT_AI 0
+  fi
   install_end_log
 fi
 log "DevBox installation complete!"
@@ -193,7 +215,7 @@ if (( DEVBOX_UPDATE == 0 )); then
   printf '  Next steps:\n'
   printf '    1. Open a new login shell (loads PATH, Starship prompt, and Docker group)\n'
   printf '    2. Run \033[1mdevbox setup\033[0m to connect Git, GitHub, Tailscale, and SSH\n'
-  printf '    3. Optional: run \033[1mdevbox setup startup herdr\033[0m (or \033[1mtmux\033[0m) to auto-attach on SSH login (off by default)\n'
+  printf '    3. Optional: run \033[1mdevbox startup herdr\033[0m (or \033[1mtmux\033[0m) to auto-attach on SSH login (off by default)\n'
   printf '    4. Run \033[1mherdr --remote user@this-server\033[0m from your laptop, or \033[1mdevbox\033[0m for the menu\n'
   printf '    Note: Over SSH, set your local terminal font to JetBrainsMono Nerd Font for prompt icons.\n'
 else

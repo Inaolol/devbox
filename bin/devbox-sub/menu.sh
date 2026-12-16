@@ -1,13 +1,31 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# shellcheck source=bin/devbox-sub/common.sh
+source "$DEVBOX_PATH/bin/devbox-sub/common.sh"
+
+show_header() {
+  cat <<'BANNER'
+██████╗  ███████╗ ██╗   ██╗██████╗  ██████╗  ██╗  ██╗
+██╔══██╗ ██╔════╝ ██║   ██║██╔══██╗ ██╔═══██╗╚██╗██╔╝
+██║  ██║ █████╗   ██║   ██║██████╔╝ ██║   ██║ ╚███╔╝
+██║  ██║ ██╔══╝   ╚██╗ ██╔╝██╔══██╗ ██║   ██║ ██╔██╗
+██████╔╝ ███████╗   ╚████╔╝ ██████╔╝ ╚██████╔╝██╔╝ ██╗
+╚═════╝  ╚══════╝    ╚═══╝  ╚═════╝   ╚═════╝ ╚═╝  ╚═╝
+BANNER
+  echo "DevBox — setup and manage your developer server"
+  echo
+}
+
 usage() {
   cat <<'USAGE'
 Usage:
   devbox                  Open the interactive menu
+  devbox doctor           Check installation, services, and onboarding (alias: status)
   devbox setup [args]     Run onboarding (devbox-setup)
-  devbox install [app]    Install tailscale or all
-  devbox remove [app]     Remove tailscale
+  devbox startup [mode]   Toggle SSH/login auto-attach (herdr, tmux, on, off, status)
+  devbox install [app]    Install tailscale, ai, configs, or all
+  devbox remove [app]     Remove tailscale or ai
   devbox update           Fetch the latest DevBox and update everything
   devbox help             Explain what each command does and needs from you
 USAGE
@@ -18,11 +36,14 @@ run_sub() {
   shift
 
   case "$sub" in
-    setup|install|remove|update|help|-h|--help) ;;
+    doctor|status|setup|startup|install|remove|update|help|-h|--help) ;;
     *) echo "devbox: unknown command '$sub'" >&2; usage >&2; exit 2 ;;
   esac
 
-  [[ $sub == "-h" || $sub == "--help" ]] && sub="help"
+  case "$sub" in
+    -h|--help) sub="help" ;;
+    status) sub="doctor" ;;
+  esac
   if "$DEVBOX_PATH/bin/devbox-sub/$sub.sh" "$@"; then
     rc=0
   else
@@ -39,29 +60,19 @@ if (( $# > 0 )); then
   exit $?
 fi
 
-command -v gum >/dev/null 2>&1 || {
-  echo "The devbox menu needs gum. Use a direct command instead: devbox help" >&2
-  exit 1
-}
+require_gum
 
 while :; do
   clear
-  # shellcheck source=bin/devbox-sub/header.sh
-  source "$DEVBOX_PATH/bin/devbox-sub/header.sh"
-  choice="$(gum choose "Setup" "Install" "Remove" "Update" "Help" "Quit" \
-    --height 8 --header "DevBox")" || exit 0
+  show_header
+  choice="$(gum choose "Doctor" "Setup" "Startup" "Install" "Remove" "Update" "Help" "Quit" \
+    --height 10 --header "DevBox")" || exit 0
   [[ -n $choice ]] || exit 0
-  sub="$(printf '%s' "$choice" | tr '[:upper:]' '[:lower:]')"
+  sub="${choice,,}"
   [[ $sub == "quit" ]] && exit 0
-  if run_sub "$sub"; then
-    rc=0
-  else
-    rc=$?
-  fi
+  run_sub "$sub" || true
   [[ $sub == "help" ]] && exit 0
-  if (( rc != 0 )); then
-    echo
-    echo "devbox: press Enter to return to the menu"
-    read -r
-  fi
+  echo
+  printf 'devbox: press Enter to return to the menu '
+  read -r || true
 done

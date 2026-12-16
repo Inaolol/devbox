@@ -10,9 +10,6 @@ install_ai() {
 
   local mise_bin
   mise_bin="$(find_mise)"
-  if [[ -z $mise_bin ]] && (( ${DRY_RUN:-0} == 1 )); then
-    mise_bin="/usr/bin/mise"
-  fi
   if [[ -z $mise_bin ]]; then
     warn "mise was not found. Skipping mise-managed tools."
     return
@@ -25,6 +22,13 @@ install_ai() {
     "$mise_bin" use --global --yes \
     node pi opencode claude-code codex antigravity-cli \
     aqua:modem-dev/hunk
+
+  if (( ${DEVBOX_UPDATE:-0} == 1 )); then
+    run_step "Upgrading AI mise tools" \
+      "$mise_bin" upgrade --yes \
+      node pi opencode claude-code codex antigravity-cli \
+      aqua:modem-dev/hunk
+  fi
 
   warn "Authenticate each AI tool separately. No API keys are stored by this repository."
 }

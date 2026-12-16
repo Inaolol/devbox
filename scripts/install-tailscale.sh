@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-setup_tailscale_apt_repo() {
+tailscale_apt_repo_specs() {
   local base_url="https://pkgs.tailscale.com/stable/${OS_ID}"
-  ensure_apt_keyring \
-    "Adding Tailscale APT keyring" \
-    "${base_url}/${OS_CODENAME}.noarmor.gpg" \
-    /usr/share/keyrings/tailscale-archive-keyring.gpg
-  ensure_apt_source \
-    "Adding Tailscale APT repository" \
-    /etc/apt/sources.list.d/tailscale.list \
-    "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] ${base_url} ${OS_CODENAME} main"
+  printf '%s\n' \
+    "Adding Tailscale APT repository|${base_url}/${OS_CODENAME}.noarmor.gpg|/usr/share/keyrings/tailscale-archive-keyring.gpg|/etc/apt/sources.list.d/tailscale.list|deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] ${base_url} ${OS_CODENAME} main"
+}
+
+setup_tailscale_apt_repo() {
+  local -a specs=()
+  mapfile -t specs < <(tailscale_apt_repo_specs)
+  setup_apt_repos "${specs[@]}"
 }
 
 install_tailscale() {

@@ -12,6 +12,7 @@ step_header() {
 DEVBOX_TEMP_DIRS=()
 APT_UPDATED=0
 APT_REPOS_DIRTY=0
+DEVBOX_CONFIG_FILE="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
 
 register_temp_dir() {
   DEVBOX_TEMP_DIRS+=("$1")
@@ -45,24 +46,26 @@ run_step() {
   if [[ $1 == "sudo" ]]; then
     # sudo's password prompt must stay on the terminal: everything after this
     # point is redirected into the install log, where a prompt would hang unseen.
-    sudo -v
+    sudo -n true 2>/dev/null || sudo -v
   fi
 
   if [[ ! -f $log_file ]]; then
-    mkdir -p "$(dirname "$log_file")"
+    if [[ $log_file == */* && -n ${log_file%/*} ]]; then
+      mkdir -p "${log_file%/*}"
+    fi
     # The log captures command output that may be sensitive; keep it
     # readable by the owning user only.
     ( umask 077; : >"$log_file" )
+    chmod 600 "$log_file"
   fi
-  chmod 600 "$log_file"
 
   local cmd_line=""
   printf -v cmd_line '%q ' "$@"
   cmd_line="${cmd_line% }"
 
-  local log_start status spinner_pid="" start_secs elapsed stream
+  local log_offset status spinner_pid="" start_secs elapsed stream
   local old_int_trap old_term_trap
-  log_start=$(( $(wc -l <"$log_file") + 1 ))
+  log_offset="$(stat -c %s "$log_file")"
   start_secs=$SECONDS
   printf '\n$ %s\n' "$cmd_line" >>"$log_file"
 
@@ -97,7 +100,7 @@ run_step() {
   else
     printf '\033[1;31m  ✗\033[0m %s \033[90m(%ss)\033[0m\n' "$label" "$elapsed" >&"$stream"
     printf '\033[1;31m  Last output:\033[0m\n' >&"$stream"
-    tail -n +"$log_start" "$log_file" | tail -n 20 | sed 's/^/  /' >&"$stream"
+    tail -c +$((log_offset + 1)) "$log_file" | tail -n 20 | sed 's/^/  /' >&"$stream"
   fi
 
   return "$status"
@@ -121,22 +124,23 @@ spinner() {
 install_start_log() {
   local log_file="${DEVBOX_INSTALL_LOG_FILE:-}"
   [[ -n $log_file ]] || return 0
-  mkdir -p "$(dirname "$log_file")"
+  if [[ $log_file == */* && -n ${log_file%/*} ]]; then
+    mkdir -p "${log_file%/*}"
+  fi
   ( umask 077; : >>"$log_file" )
   chmod 600 "$log_file"
-  export DEVBOX_START_TIME
-  DEVBOX_START_TIME="$(date '+%Y-%m-%d %H:%M:%S')"
-  export DEVBOX_START_EPOCH
-  DEVBOX_START_EPOCH="$(date +%s)"
-  printf '\n=== Devbox install started: %s ===\n' "$DEVBOX_START_TIME" >>"$log_file"
+  local start_time
+  printf -v start_time '%(%Y-%m-%d %H:%M:%S)T' -1
+  DEVBOX_START_EPOCH="$EPOCHSECONDS"
+  printf '\n=== Devbox install started: %s ===\n' "$start_time" >>"$log_file"
 }
 
 install_end_log() {
   local log_file="${DEVBOX_INSTALL_LOG_FILE:-}"
   [[ -n $log_file ]] || return 0
   local end_time end_epoch duration mins secs
-  end_time="$(date '+%Y-%m-%d %H:%M:%S')"
-  end_epoch="$(date +%s)"
+  printf -v end_time '%(%Y-%m-%d %H:%M:%S)T' -1
+  end_epoch="$EPOCHSECONDS"
   duration=$((end_epoch - ${DEVBOX_START_EPOCH:-end_epoch}))
   mins=$((duration / 60))
   secs=$((duration % 60))
@@ -147,8 +151,9 @@ install_end_log() {
 install_fail_log() {
   local log_file="${DEVBOX_INSTALL_LOG_FILE:-}"
   [[ -n $log_file ]] || return 0
-  local status="${1:-unknown}" command="${2:-}"
-  printf '=== Devbox install FAILED (exit %s) at %s ===\n' "$status" "$(date '+%Y-%m-%d %H:%M:%S')" >>"$log_file"
+  local status="${1:-unknown}" command="${2:-}" fail_time
+  printf -v fail_time '%(%Y-%m-%d %H:%M:%S)T' -1
+  printf '=== Devbox install FAILED (exit %s) at %s ===\n' "$status" "$fail_time" >>"$log_file"
   [[ -z $command ]] || printf 'Failed command: %s\n' "$command" >>"$log_file"
   printf '\n\033[1;31mERROR:\033[0m Installation failed (exit %s). See full install log: %s\n' "$status" "$log_file" >&2
 }
@@ -237,8 +242,9 @@ detect_supported_os() {
 backup_path() {
   local path="$1"
   if [[ -e $path || -L $path ]]; then
-    local backup
-    backup="${path}.backup.$(date +%Y%m%d%H%M%S)"
+    local ts backup
+    printf -v ts '%(%Y%m%d%H%M%S)T' -1
+    backup="${path}.backup.${ts}"
     run mv "$path" "$backup"
     log "Backed up $path to $backup"
   fi
@@ -269,7 +275,7 @@ ensure_apt_keyring() {
   fi
 
   local dest_dir tmp
-  dest_dir="$(dirname "$dest")"
+  dest_dir="${dest%/*}"
   [[ -d $dest_dir ]] || sudo install -m 0755 -d "$dest_dir"
 
   tmp="$(mktemp)"
@@ -278,6 +284,105 @@ ensure_apt_keyring() {
   sudo install -o root -g root -m 0644 "$tmp" "$dest"
   rm -f "$tmp"
   APT_REPOS_DIRTY=1
+}
+
+_fetch_keyring_urls() {
+  local tmp_dir="$1"
+  shift
+  local i=0 url pid failed=0
+  local -a pids=()
+
+  for url in "$@"; do
+    printf 'Queuing %s\n' "$url"
+    curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --max-time 30 "$url" -o "$tmp_dir/$i.key" &
+    pids+=("$!")
+    i=$((i + 1))
+  done
+
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  return "$failed"
+}
+
+_install_fetched_keyrings() {
+  local tmp_dir="$1"
+  shift
+  local i=0 dest dest_dir
+  local -a missing_dirs=()
+  local -A seen_dirs=()
+
+  for dest in "$@"; do
+    dest_dir="${dest%/*}"
+    if [[ ! -d $dest_dir && -z ${seen_dirs[$dest_dir]:-} ]]; then
+      missing_dirs+=("$dest_dir")
+      seen_dirs[$dest_dir]=1
+    fi
+  done
+
+  if (( ${#missing_dirs[@]} > 0 )); then
+    sudo install -m 0755 -d "${missing_dirs[@]}"
+  fi
+
+  for dest in "$@"; do
+    sudo install -o root -g root -m 0644 "$tmp_dir/$i.key" "$dest"
+    i=$((i + 1))
+  done
+}
+
+setup_apt_repos() {
+  (( $# > 0 )) || return 0
+  local spec label keyring_url keyring_dest source_dest source_line
+  local -a missing_urls=() missing_dests=()
+  local -A seen_dests=()
+
+  for spec in "$@"; do
+    IFS='|' read -r label keyring_url keyring_dest source_dest source_line <<<"$spec"
+    if [[ ! -s $keyring_dest && -z ${seen_dests[$keyring_dest]:-} ]]; then
+      missing_urls+=("$keyring_url")
+      missing_dests+=("$keyring_dest")
+      seen_dests[$keyring_dest]=1
+    fi
+  done
+
+  if (( ${DRY_RUN:-0} == 1 )); then
+    local i
+    for i in "${!missing_urls[@]}"; do
+      echo "+ download ${missing_urls[$i]} to ${missing_dests[$i]}"
+      APT_REPOS_DIRTY=1
+    done
+    for spec in "$@"; do
+      IFS='|' read -r label _ _ source_dest source_line <<<"$spec"
+      ensure_apt_source "$label" "$source_dest" "$source_line"
+    done
+    return 0
+  fi
+
+  local count="${#missing_urls[@]}"
+  if (( count > 0 )); then
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    register_temp_dir "$tmp_dir"
+
+    if ! run_step "Downloading $count APT keyrings" _fetch_keyring_urls "$tmp_dir" "${missing_urls[@]}"; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+
+    # Pre-authenticate sudo before run_step redirects output to the install log.
+    sudo -n true 2>/dev/null || sudo -v
+    if ! run_step "Installing APT keyrings" _install_fetched_keyrings "$tmp_dir" "${missing_dests[@]}"; then
+      rm -rf "$tmp_dir"
+      return 1
+    fi
+    rm -rf "$tmp_dir"
+    APT_REPOS_DIRTY=1
+  fi
+
+  for spec in "$@"; do
+    IFS='|' read -r label _ _ source_dest source_line <<<"$spec"
+    ensure_apt_source "$label" "$source_dest" "$source_line"
+  done
 }
 
 ensure_apt_source() {
@@ -309,10 +414,85 @@ find_mise() {
       return 0
     fi
   done
-  command -v mise || true
+  if command -v mise; then
+    return 0
+  fi
+  if (( ${DRY_RUN:-0} == 1 )); then
+    printf '/usr/bin/mise'
+  fi
+  return 0
 }
 
 verify_sha256() {
   local expected="$1" file="$2"
   printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
+}
+
+load_devbox_config() {
+  DEVBOX_CFG_WITHOUT_AI=0
+  DEVBOX_CFG_WITHOUT_TAILSCALE=0
+
+  local cfg="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
+  [[ -r $cfg ]] || return 0
+
+  local key val
+  while IFS='=' read -r key val || [[ -n $key || -n ${val:-} ]]; do
+    key="${key#"${key%%[![:space:]]*}"}"
+    key="${key%"${key##*[![:space:]]}"}"
+    if [[ -z $key || $key == \#* ]]; then
+      continue
+    fi
+    val="${val:-}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    val="${val%"${val##*[![:space:]]}"}"
+    case "$key" in
+      WITHOUT_AI)
+        if [[ $val == "0" || $val == "1" ]]; then
+          DEVBOX_CFG_WITHOUT_AI="$val"
+        fi
+        ;;
+      WITHOUT_TAILSCALE)
+        if [[ $val == "0" || $val == "1" ]]; then
+          DEVBOX_CFG_WITHOUT_TAILSCALE="$val"
+        fi
+        ;;
+    esac
+  done <"$cfg"
+}
+
+set_devbox_config_flag() {
+  local key="${1:-}" val="${2:-}"
+  case "$key" in
+    WITHOUT_AI|WITHOUT_TAILSCALE) ;;
+    *)
+      echo "Unknown devbox config key: $key" >&2
+      return 1
+      ;;
+  esac
+  if [[ $val != "0" && $val != "1" ]]; then
+    echo "Invalid value for $key: $val (expected 0 or 1)" >&2
+    return 1
+  fi
+
+  load_devbox_config
+  case "$key" in
+    WITHOUT_AI) DEVBOX_CFG_WITHOUT_AI="$val" ;;
+    WITHOUT_TAILSCALE) DEVBOX_CFG_WITHOUT_TAILSCALE="$val" ;;
+  esac
+
+  (( ${DRY_RUN:-0} == 0 )) || return 0
+
+  local cfg="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
+  local cfg_dir tmp
+  cfg_dir="${cfg%/*}"
+  if [[ $cfg == */* && -n $cfg_dir ]]; then
+    mkdir -p "$cfg_dir"
+  fi
+  tmp="$(mktemp "${cfg}.XXXXXX")"
+  if ! printf 'WITHOUT_AI=%s\nWITHOUT_TAILSCALE=%s\n' \
+    "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_WITHOUT_TAILSCALE" >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$cfg"
 }
