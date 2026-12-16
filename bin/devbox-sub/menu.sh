@@ -70,9 +70,16 @@ while :; do
   [[ -n $choice ]] || exit 0
   sub="${choice,,}"
   [[ $sub == "quit" ]] && exit 0
-  run_sub "$sub" || true
+  if run_sub "$sub"; then
+    rc=0
+  else
+    rc=$?
+  fi
   [[ $sub == "help" ]] && exit 0
   echo
   printf 'devbox: press Enter to return to the menu '
   read -r || true
+  if [[ $sub == "update" ]] && (( rc == 0 )); then
+    exec "$DEVBOX_PATH/bin/devbox"
+  fi
 done

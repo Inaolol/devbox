@@ -45,6 +45,7 @@ STUB
 # bin/devbox CLI, menu.sh, help, setup forwarding, startup toggles.
 ! grep -q 'header\.sh' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'show_header()' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q 'exec "\$DEVBOX_PATH/bin/devbox"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q '"Doctor"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q '"Startup"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'gum choose' "$ROOT/bin/devbox-sub/menu.sh"
