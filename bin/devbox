@@ -4,4 +4,5 @@ set -Eeuo pipefail
 DEVBOX_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export DEVBOX_PATH
 
+# shellcheck disable=SC1091
 source "$DEVBOX_PATH/bin/devbox-sub/menu.sh" "$@"
