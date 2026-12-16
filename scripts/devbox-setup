@@ -267,7 +267,8 @@ warn_if_bashrc_missing_startup_hook() {
 ensure_startup_hook_script() {
   local dst="$HOME/.config/devbox/startup.sh"
   [[ -e $dst ]] && return 0
-  local repo_root="${DEVBOX_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+  local repo_root
+  repo_root="${DEVBOX_PATH:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
   local src="$repo_root/configs/shell/devbox-startup"
   if [[ -f $src ]]; then
     mkdir -p "${dst%/*}"

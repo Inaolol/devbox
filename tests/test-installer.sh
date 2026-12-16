@@ -90,6 +90,7 @@ STUB
   run_step() { :; }
   sudo() { :; }
   install_apt_packages() { base_packages=("$@"); }
+  # shellcheck disable=SC2034
   OS_ID=debian
   install_base
   for unwanted in software-properties-common ufw; do
@@ -114,6 +115,7 @@ STUB
   source "$ROOT/scripts/lib.sh"
   # shellcheck disable=SC1091
   source "$ROOT/scripts/install-docker.sh"
+  # shellcheck disable=SC2034
   OS_ID=debian OS_ARCHITECTURE=amd64 OS_CODENAME=bookworm
   docker_apt_repo_specs | grep -q 'download.docker.com/linux/debian'
   log() { :; }
@@ -137,6 +139,7 @@ STUB
   DRY_RUN=1 configure_docker_daemon | grep -q '10m x 5'
   grep -q '"max-size": "10m"' "$ROOT/scripts/install-docker.sh"
   grep -q '"max-file": "5"' "$ROOT/scripts/install-docker.sh"
+  # shellcheck disable=SC2034
   APT_REPOS_PREPARED=1 DRY_RUN=1
   install_apt_packages() { :; }
   id() { printf 'docker\n'; }
@@ -215,8 +218,7 @@ STUB
   grep -qx 'setup:check|stdin=' "$SETUP_CALLS"
   ! grep -q "Run 'devbox-setup'" <<<"$out_update"
 
-  DEVBOX_UPDATE=0 DEVBOX_SETUP_TS_AUTH_KEY="ts-secret" DEVBOX_SETUP_TS_HOST="srv1" \
-    out_fresh="$(install_services 2>&1)"
+  out_fresh="$(DEVBOX_UPDATE=0 DEVBOX_SETUP_TS_AUTH_KEY="ts-secret" DEVBOX_SETUP_TS_HOST="srv1" install_services 2>&1)"
   grep -q 'setup:tailscale --hostname srv1 --auth-key-stdin|stdin=ts-secret' "$SETUP_CALLS"
   grep -q "Run 'devbox-setup'" <<<"$out_fresh"
 )

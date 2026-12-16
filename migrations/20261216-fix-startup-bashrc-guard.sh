@@ -7,6 +7,7 @@ if [[ -n ${REPO_ROOT:-} && -f $REPO_ROOT/configs/shell/devbox-startup ]]; then
 fi
 
 bashrc="$HOME/.bashrc"
+# shellcheck disable=SC2016
 source_line='[[ -r $HOME/.config/devbox/startup.sh ]] && source "$HOME/.config/devbox/startup.sh"'
 
 if [[ -f $bashrc ]] && ! grep -q '\.config/devbox/startup\.sh' "$bashrc"; then

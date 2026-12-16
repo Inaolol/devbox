@@ -23,7 +23,9 @@ install_services() {
     return
   fi
 
+  # shellcheck disable=SC2016
   _write_devbox_wrapper "$target_dir/devbox" '$DEVBOX_PATH/bin/devbox'
+  # shellcheck disable=SC2016
   _write_devbox_wrapper "$target_dir/devbox-setup" '$DEVBOX_PATH/scripts/devbox-setup'
   log "Installed the devbox CLI. Run 'devbox' to manage onboarding and updates."
 
