@@ -1,6 +1,6 @@
 # Native Debian/Ubuntu additions to the upstream Omadots shell configuration.
 export LANG="${LANG:-C.UTF-8}"
-export PATH="$HOME/.local/bin:$PATH"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
 
 # Omadots runs aliases before inits, so mise-installed eza and zoxide are not
 # yet on PATH when Omadots checks for them. Define their aliases here after

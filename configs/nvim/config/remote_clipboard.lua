@@ -39,9 +39,9 @@ end
 function M.setup()
   local in_tmux = vim.env.TMUX ~= nil
   local in_ssh = vim.env.SSH_TTY ~= nil or vim.env.SSH_CONNECTION ~= nil
-  local in_herdr = vim.env.HERDR_PANE_ID ~= nil or ancestor_process_named("herdr")
+  local in_herdr = vim.env.HERDR_ENV ~= nil or vim.env.HERDR_PANE_ID ~= nil
 
-  if not (in_tmux or in_ssh or in_herdr) then
+  if not (in_tmux or in_ssh or in_herdr or ancestor_process_named("herdr")) then
     return
   end
 
@@ -52,10 +52,14 @@ function M.setup()
 
   local has_tmux = in_tmux and vim.fn.executable("tmux") == 1
   local last_copy = {}
+  local tmux_export_cached = nil
 
   local function tmux_export_enabled()
-    local setting = vim.fn.systemlist({ "tmux", "show-options", "-sv", "set-clipboard" })
-    return vim.v.shell_error == 0 and (setting[1] == "on" or setting[1] == "external")
+    if tmux_export_cached == nil then
+      local setting = vim.fn.systemlist({ "tmux", "show-options", "-sv", "set-clipboard" })
+      tmux_export_cached = vim.v.shell_error == 0 and (setting[1] == "on" or setting[1] == "external")
+    end
+    return tmux_export_cached
   end
 
   local function copy(register)
