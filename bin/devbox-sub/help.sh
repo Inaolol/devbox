@@ -90,10 +90,12 @@ another network.
 ------------------------------------------------------------------
 Update (devbox update)
 
-Fetches the current DevBox release, runs one-time migrations, refreshes
+Fetches the current DevBox release, runs one-time migrations, upgrades
+system APT packages (`apt-get update && apt-get upgrade -y`), refreshes
 ~/.config/tmux/tmux.conf, ~/.config/starship.toml,
 ~/.config/herdr/config.toml, and ~/.config/devbox/startup.sh, and
-updates managed packages while respecting ~/.config/devbox/config
+upgrades all global mise tools immediately (`MISE_MINIMUM_RELEASE_AGE=0
+mise upgrade --global --yes`) while respecting ~/.config/devbox/config
 opt-outs. Existing onboarding state (Git identity, GitHub auth,
 Tailscale enrollment, SSH keys) is preserved. Run with: devbox update
 HELP

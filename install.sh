@@ -170,10 +170,13 @@ fi
 
 if (( DEVBOX_UPDATE == 1 )) && [[ -z $ONLY ]]; then
   run_migrations
+  log "Upgrading system APT packages"
+  upgrade_apt_packages
 fi
 
 step_index=0
 total_steps="${#active_steps[@]}"
+mise_component_ran=0
 for name in "${active_steps[@]}"; do
   step_index=$((step_index + 1))
   step_header "$step_index" "$total_steps" "$(component_label "$name")"
@@ -181,8 +184,14 @@ for name in "${active_steps[@]}"; do
     base) install_base ;;
     docker) install_docker ;;
     tailscale) install_tailscale ;;
-    terminal) install_terminal ;;
-    ai) install_ai ;;
+    terminal)
+      install_terminal
+      mise_component_ran=1
+      ;;
+    ai)
+      install_ai
+      mise_component_ran=1
+      ;;
     configs)
       if (( DEVBOX_UPDATE == 0 )) || [[ -n $ONLY ]]; then
         install_configs
@@ -193,6 +202,11 @@ for name in "${active_steps[@]}"; do
     services) install_services ;;
   esac
 done
+
+if (( DEVBOX_UPDATE == 1 && mise_component_ran == 1 )); then
+  log "Upgrading global mise tools"
+  upgrade_mise_tools
+fi
 
 if (( DRY_RUN == 0 )); then
   mkdir -p "$STATE_DIR"

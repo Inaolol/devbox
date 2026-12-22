@@ -35,7 +35,7 @@ devbox setup                 # set up Git, GitHub, Tailscale, SSH keys, and logi
 devbox startup [mode]        # switch SSH auto-attach between herdr, tmux, on, off, or status
 devbox install [component]   # install tailscale, ai, configs, or all
 devbox remove [component]    # remove tailscale or ai and skip them on future updates
-devbox update                # pull the latest release, run migrations, and update packages
+devbox update                # pull the latest release, run migrations, and upgrade APT + mise packages
 devbox help                  # show the full command reference
 ```
 
@@ -87,6 +87,6 @@ curl -fsSL https://raw.githubusercontent.com/Inaolol/devbox/master/bootstrap.sh 
 
 Flags: `--without-ai`, `--without-tailscale`, `--with-ai`, `--with-tailscale`, `--only <base|docker|tailscale|terminal|ai|configs|services>`, and `--dry-run`.
 
-Run `devbox update` anytime to pull `master`, apply pending migrations, and upgrade managed packages. Updates keep your Git identity, GitHub login, Tailscale state, SSH keys, startup setting, and custom configs. Removed or skipped components stay opted out across updates until you run `devbox install ai`, `devbox install tailscale`, or `devbox install all`.
+Run `devbox update` anytime to pull `master`, apply pending migrations, upgrade system APT packages (`apt-get update` and `apt-get upgrade -y`), refresh DevBox's managed configs (`tmux.conf`, `starship.toml`, `herdr/config.toml`, `devbox/startup.sh`), and upgrade all global `mise` tools in one pass (`MISE_MINIMUM_RELEASE_AGE=0 mise upgrade --global --yes`, matching the `mup` shell alias). Setting `MISE_MINIMUM_RELEASE_AGE=0` bypasses `mise`'s release-age cooldown so new releases land immediately — convenient for a personal homelab server, at the trade-off of skipping the cooldown window that helps catch freshly published broken or compromised releases. Updates keep your Git identity, GitHub login, Tailscale state, SSH keys, startup setting, and custom configs. Removed or skipped components stay opted out across updates until you run `devbox install ai`, `devbox install tailscale`, or `devbox install all`.
 
 One note on firewalls: Docker-published container ports bypass UFW, so restrict exposed ports in Docker's `DOCKER-USER` chain.

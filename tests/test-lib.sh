@@ -94,6 +94,60 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
   (( $(wc -l <"$updates") == 2 ))
 )
 
+# upgrade_apt_packages: reuses ensure_apt_updated, runs noninteractive upgrade, honors DRY_RUN.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  export DRY_RUN=0 DEVBOX_INSTALL_LOG_FILE=""
+  calls="$work/sudo.calls"
+  sudo() { printf '%s\n' "$*" >>"$calls"; return 0; }
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  upgrade_apt_packages
+  install_apt_packages jq
+  (( $(grep -cx 'apt-get update' "$calls") == 1 ))
+  grep -qx 'DEBIAN_FRONTEND=noninteractive apt-get upgrade -y' "$calls"
+  grep -qx 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends jq' "$calls"
+
+  : >"$calls"
+  # shellcheck disable=SC2034
+  DRY_RUN=1 APT_UPDATED=0 APT_REPOS_DIRTY=0
+  dry_apt="$(upgrade_apt_packages)"
+  grep -q '+ sudo apt-get update' <<<"$dry_apt"
+  grep -q '+ sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y' <<<"$dry_apt"
+  [[ ! -s $calls ]]
+)
+
+# upgrade_mise_tools: sets MISE_MINIMUM_RELEASE_AGE=0, runs global upgrade, handles missing mise and DRY_RUN.
+(
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+  mkdir -p "$work/bin"
+  cat >"$work/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+printf 'age=%s|%s\n' "${MISE_MINIMUM_RELEASE_AGE:-}" "$*" >>"$MISE_CALLS"
+STUB
+  chmod +x "$work/bin/mise"
+  export MISE_CALLS="$work/mise.calls" DRY_RUN=0 DEVBOX_INSTALL_LOG_FILE=""
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+
+  find_mise() { printf '%s/bin/mise' "$work"; }
+  upgrade_mise_tools
+  grep -qx 'age=0|upgrade --global --yes' "$MISE_CALLS"
+
+  : >"$MISE_CALLS"
+  DRY_RUN=1
+  dry_mise="$(upgrade_mise_tools)"
+  grep -q "env MISE_MINIMUM_RELEASE_AGE=0 $work/bin/mise upgrade --global --yes" <<<"$dry_mise"
+  [[ ! -s $MISE_CALLS ]]
+
+  DRY_RUN=0
+  find_mise() { :; }
+  miss_warn="$(upgrade_mise_tools 2>&1)"
+  grep -q 'Skipping mise tool upgrades' <<<"$miss_warn"
+)
+
 # setup_apt_repos: dry-run, parallel downloads with keyring dedup, and atomic rollback on failure.
 (
   work="$(mktemp -d)"

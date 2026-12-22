@@ -51,6 +51,8 @@ STUB
 
   dry_default="$(bash "$ROOT/install.sh" --dry-run 2>/dev/null)"
   grep -q 'Components: base docker tailscale terminal ai configs services' <<<"$dry_default"
+  ! grep -q 'apt-get upgrade -y' <<<"$dry_default"
+  ! grep -q 'upgrade --global --yes' <<<"$dry_default"
   [[ ! -e $HOME/.local/state/devbox/installed ]]
   [[ ! -e $HOME/.config/devbox/config ]]
 
@@ -69,9 +71,32 @@ STUB
   [[ -f $HOME/.local/state/devbox/installed ]]
   grep -qx 'WITHOUT_AI=1' "$HOME/.config/devbox/config"
   grep -qx 'WITHOUT_TAILSCALE=0' "$HOME/.config/devbox/config"
+
   dry_update="$(bash "$ROOT/install.sh" --dry-run 2>/dev/null)"
   grep -q 'DevBox — Update (dry-run)' <<<"$dry_update"
   grep -q 'Skipped:    ai' <<<"$dry_update"
+  grep -q '+ sudo apt-get update' <<<"$dry_update"
+  grep -q '+ sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y' <<<"$dry_update"
+  grep -q 'refresh tmux.conf, starship.toml, herdr/config.toml, and devbox/startup.sh' <<<"$dry_update"
+  (( $(grep -c 'env MISE_MINIMUM_RELEASE_AGE=0 .* upgrade --global --yes' <<<"$dry_update") == 1 ))
+
+  dry_update_all="$(bash "$ROOT/install.sh" --dry-run --with-ai 2>/dev/null)"
+  grep -q '+ sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y' <<<"$dry_update_all"
+  (( $(grep -c 'env MISE_MINIMUM_RELEASE_AGE=0 .* upgrade --global --yes' <<<"$dry_update_all") == 1 ))
+
+  dry_only_terminal="$(bash "$ROOT/install.sh" --dry-run --only terminal 2>/dev/null)"
+  ! grep -q 'apt-get upgrade -y' <<<"$dry_only_terminal"
+  (( $(grep -c 'env MISE_MINIMUM_RELEASE_AGE=0 .* upgrade --global --yes' <<<"$dry_only_terminal") == 1 ))
+
+  dry_only_ai="$(bash "$ROOT/install.sh" --dry-run --only ai 2>/dev/null)"
+  ! grep -q 'apt-get upgrade -y' <<<"$dry_only_ai"
+  (( $(grep -c 'env MISE_MINIMUM_RELEASE_AGE=0 .* upgrade --global --yes' <<<"$dry_only_ai") == 1 ))
+
+  for non_mise_only in base tailscale configs; do
+    dry_other="$(bash "$ROOT/install.sh" --dry-run --only "$non_mise_only" 2>/dev/null)"
+    ! grep -q 'apt-get upgrade -y' <<<"$dry_other"
+    ! grep -q 'upgrade --global --yes' <<<"$dry_other"
+  done
 )
 
 # install-base.sh: package list and pam_env.conf warning when PATH exists without mise/shims.
@@ -197,9 +222,11 @@ STUB
 
   DEVBOX_UPDATE=0 install_terminal >/dev/null
   grep -q '^use --global --yes neovim herdr' "$MISE_CALLS"
-  ! grep -q '^upgrade --yes neovim' "$MISE_CALLS"
+  ! grep -q '^upgrade ' "$MISE_CALLS"
+  : >"$MISE_CALLS"
   DEVBOX_UPDATE=1 install_terminal >/dev/null
-  grep -q '^upgrade --yes neovim herdr' "$MISE_CALLS"
+  grep -q '^use --global --yes neovim herdr' "$MISE_CALLS"
+  ! grep -q '^upgrade ' "$MISE_CALLS"
 
   : >"$MISE_CALLS"
   DEVBOX_UPDATE=0 install_ai >/dev/null 2>&1
@@ -207,10 +234,13 @@ STUB
     [[ -d $HOME/$s ]]
   done
   grep -q '^use --global --yes node pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
-  ! grep -q '^upgrade --yes node' "$MISE_CALLS"
+  ! grep -q '^upgrade ' "$MISE_CALLS"
+  : >"$MISE_CALLS"
   ai_out="$(DEVBOX_UPDATE=1 install_ai 2>&1)"
   grep -q 'No API keys are stored' <<<"$ai_out"
-  grep -q '^upgrade --yes node pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
+  grep -q '^use --global --yes node pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
+  ! grep -q '^upgrade ' "$MISE_CALLS"
+  grep -q "alias mup='MISE_MINIMUM_RELEASE_AGE=0 mise up'" "$ROOT/configs/shell/devbox-server"
 
   out_update="$(DEVBOX_UPDATE=1 install_services 2>&1)"
   [[ "$("$HOME/.local/bin/devbox" ping)" == "devbox:ping" ]]

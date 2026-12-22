@@ -264,6 +264,12 @@ install_apt_packages() {
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$@"
 }
 
+upgrade_apt_packages() {
+  ensure_apt_updated
+  run_step "Upgrading system APT packages" \
+    sudo DEBIAN_FRONTEND=noninteractive apt-get upgrade -y
+}
+
 ensure_apt_keyring() {
   local label="$1" url="$2" dest="$3"
   [[ -s $dest ]] && return 0
@@ -421,6 +427,18 @@ find_mise() {
     printf '/usr/bin/mise'
   fi
   return 0
+}
+
+upgrade_mise_tools() {
+  local mise_bin
+  mise_bin="$(find_mise)"
+  if [[ -z $mise_bin ]]; then
+    warn "mise was not found. Skipping mise tool upgrades."
+    return 0
+  fi
+  # Bypass mise's release-age cooldown on homelab updates, matching the `mup` alias.
+  run_step "Upgrading global mise tools" \
+    env MISE_MINIMUM_RELEASE_AGE=0 "$mise_bin" upgrade --global --yes
 }
 
 verify_sha256() {

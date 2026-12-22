@@ -77,11 +77,5 @@ install_terminal() {
     "$mise_bin" use --global --yes \
     neovim herdr starship zoxide eza delta lazygit lazydocker
 
-  if (( ${DEVBOX_UPDATE:-0} == 1 )); then
-    run_step "Upgrading terminal mise tools" \
-      "$mise_bin" upgrade --yes \
-      neovim herdr starship zoxide eza delta lazygit lazydocker
-  fi
-
   install_nerd_font
 }

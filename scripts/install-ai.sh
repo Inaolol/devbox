@@ -23,12 +23,5 @@ install_ai() {
     node pi opencode claude-code codex antigravity-cli \
     aqua:modem-dev/hunk
 
-  if (( ${DEVBOX_UPDATE:-0} == 1 )); then
-    run_step "Upgrading AI mise tools" \
-      "$mise_bin" upgrade --yes \
-      node pi opencode claude-code codex antigravity-cli \
-      aqua:modem-dev/hunk
-  fi
-
   warn "Authenticate each AI tool separately. No API keys are stored by this repository."
 }
