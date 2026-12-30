@@ -299,9 +299,7 @@ check_devbox_state() {
     for ai_id in "${selected_ai[@]}"; do
       ai_state="$(ai_tool_install_state "$ai_id")"
       case "$ai_state" in
-        mise:*) present_ai+=("$ai_id (mise ${ai_state#mise:})") ;;
-        mise-unused:*) present_ai+=("$ai_id (mise unused ${ai_state#mise-unused:})") ;;
-        external:*) present_ai+=("$ai_id") ;;
+        installed:*) present_ai+=("$ai_id") ;;
         *) missing_ai+=("$ai_id") ;;
       esac
     done
@@ -309,7 +307,7 @@ check_devbox_state() {
       ok "AI CLIs installed: ${present_ai[*]}"
     fi
     if (( ${#missing_ai[@]} > 0 )); then
-      warn_item "AI CLIs missing from PATH: ${missing_ai[*]}"
+      warn_item "AI CLIs not installed: ${missing_ai[*]}"
       add_hint "devbox install ${missing_ai[*]}"
     fi
   else
@@ -318,9 +316,7 @@ check_devbox_state() {
     for ai_id in "${DEVBOX_AI_TOOLS[@]}"; do
       ai_state="$(ai_tool_install_state "$ai_id")"
       case "$ai_state" in
-        mise:*) detected_ai+=("$ai_id (mise ${ai_state#mise:})") ;;
-        mise-unused:*) detected_ai+=("$ai_id (mise unused ${ai_state#mise-unused:})") ;;
-        external:*) detected_ai+=("$ai_id") ;;
+        installed:*) detected_ai+=("$ai_id") ;;
       esac
     done
     if (( ${#detected_ai[@]} > 0 )); then

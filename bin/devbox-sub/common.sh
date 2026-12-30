@@ -33,7 +33,7 @@ gum_choose_multi() {
   local __out_var="$1" header="$2"
   shift 2
   local raw="" rc=0
-  if raw="$(gum choose --no-limit --height 10 \
+  if raw="$(gum choose --no-limit --height 10 --padding="0 2" \
     --selected-prefix="[✓] " \
     --unselected-prefix="[ ] " \
     --cursor-prefix="[ ] " \
@@ -46,7 +46,7 @@ gum_choose_multi() {
     exit_back
   fi
   if [[ -z $raw ]]; then
-    echo "Nothing selected — press Space or x to check items ([✓]) before pressing Enter." >&2
+    echo "Nothing selected — press x to select items ([✓]) before pressing Enter." >&2
     return 1
   fi
   printf -v "$__out_var" '%s' "$raw"

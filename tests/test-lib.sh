@@ -361,13 +361,13 @@ STUB
     mise_inventory_reset
     [[ $(ai_tool_install_state claude-code) == "missing" ]]
     ! ai_tool_installed claude-code
-    [[ $(ai_tool_install_state antigravity-cli) == "mise:1.6.6" ]]
+    [[ $(ai_tool_install_state antigravity-cli) == "installed:1.6.6" ]]
     ai_tool_installed antigravity-cli
     [[ $(mise_matching_specs_for_tool antigravity-cli) == "agy" ]]
-    [[ $(ai_tool_install_state codex) == "mise-unused:0.180.0" ]]
-    ai_tool_installed codex
-    [[ $(ai_tool_install_state opencode) == "external:$mwork/ext/opencode" ]]
-    ai_tool_installed opencode
+    [[ $(ai_tool_install_state codex) == "unused:0.180.0" ]]
+    ! ai_tool_installed codex
+    [[ $(ai_tool_install_state opencode) == "none" ]]
+    ! ai_tool_installed opencode
     [[ $(ai_tool_install_state pi) == "none" ]]
     ! ai_tool_installed pi
   )

@@ -48,6 +48,8 @@ grep -q 'show_header()' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'exec "\$DEVBOX_PATH/bin/devbox"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q '"Doctor"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q '"Clean"' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q 'gum choose "<< Back"' "$ROOT/bin/devbox-sub/menu.sh"
+! grep -q 'press Enter to return' "$ROOT/bin/devbox-sub/menu.sh"
 "$ROOT/bin/devbox" help | grep -q 'devbox clean'
 grep -q '"Startup"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'gum choose' "$ROOT/bin/devbox-sub/menu.sh"
@@ -149,7 +151,7 @@ STUB
 
   # gum_choose_multi explains empty submit and maps cancel to exit 3 inside DEVBOX_MENU=1 (0 outside).
   empty_gum_err="$(PATH="$work/bin:$PATH" bash -c 'source "$1"; out=""; gum_choose_multi out "Pick" a b' _ "$devbox_root/bin/devbox-sub/common.sh" 2>&1 || true)"
-  grep -q 'Nothing selected — press Space or x' <<<"$empty_gum_err"
+  grep -q 'Nothing selected — press x to select items' <<<"$empty_gum_err"
   printf '#!/usr/bin/env bash\nexit 130\n' >"$work/bin/gum"
   chmod +x "$work/bin/gum"
   set +e
@@ -366,6 +368,90 @@ STUB
   [[ ! -e $HOME/.claude && ! -e $HOME/.codex && -d $HOME/.config/opencode ]]
   [[ ! -e $HOME/.bashrc.backup.20261230120000 && ! -e $HOME/.config/tmux/tmux.conf.backup.20261230120000 ]]
   [[ ! -e $HOME/.local/state/devbox/install.log ]]
+
+  # Interactive install/remove pickers filter items by mise state and leftover folders.
+  (
+    pwork="$(mktemp -d)"
+    trap 'rm -rf "$pwork"' EXIT
+    HOME="$pwork/home"
+    mkdir -p "$HOME/.claude" "$pwork/bin"
+    export HOME GUM_CALL_LOG="$pwork/gum.log" GUM_STEP_FILE="$pwork/gum.step"
+    printf '0\n' >"$GUM_STEP_FILE"
+    cat >"$pwork/bin/gum" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GUM_CALL_LOG"
+step="$(cat "$GUM_STEP_FILE")"
+if [[ $step == "0" ]]; then
+  printf '1\n' >"$GUM_STEP_FILE"
+  printf 'AI CLIs\n'
+  exit 0
+fi
+exit 130
+STUB
+    cat >"$pwork/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" ls --global --installed --no-header"|*" ls --installed --no-header")
+    printf 'opencode  2.7.0    ~/.config/mise/config.toml  latest\n'
+    printf 'codex     0.180.0  ~/.config/mise/config.toml  latest\n'
+    if [[ ${FAKE_ALL_AI:-0} == "1" ]]; then
+      printf 'claude-code  2.0.0  ~/.config/mise/config.toml  latest\n'
+      printf 'agy          1.6.6  ~/.config/mise/config.toml  latest\n'
+      printf 'pi           1.0.0  ~/.config/mise/config.toml  latest\n'
+      printf 'aqua:modem-dev/hunk  0.27.0  ~/.config/mise/config.toml  latest\n'
+    fi
+    ;;
+esac
+STUB
+    cat >"$pwork/bin/dpkg-query" <<'STUB'
+#!/usr/bin/env bash
+case "${FAKE_PKGS:-}" in
+  *"${*: -1}"*) printf 'installed' ;;
+  *) printf 'not-installed' ;;
+esac
+STUB
+    chmod +x "$pwork/bin/gum" "$pwork/bin/mise" "$pwork/bin/dpkg-query"
+
+    # Install picker hides opencode/codex/docker and shows claude-code/antigravity-cli/pi/hunk/tailscale.
+    : >"$GUM_CALL_LOG"; printf '0\n' >"$GUM_STEP_FILE"
+    FAKE_PKGS="docker-ce" PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" install >/dev/null || true
+    ! grep -q 'Docker ' "$GUM_CALL_LOG"
+    grep -q 'Tailscale ' "$GUM_CALL_LOG"
+    grep -q 'claude-code' "$GUM_CALL_LOG"
+    grep -q 'antigravity-cli' "$GUM_CALL_LOG"
+    grep -q 'pi ' "$GUM_CALL_LOG"
+    grep -q 'hunk ' "$GUM_CALL_LOG"
+    ! grep -q 'opencode' "$GUM_CALL_LOG"
+    ! grep -q 'codex' "$GUM_CALL_LOG"
+
+    # Remove picker shows opencode, codex, claude-code [folders only], docker; hides antigravity-cli/pi/hunk/tailscale.
+    : >"$GUM_CALL_LOG"; printf '0\n' >"$GUM_STEP_FILE"
+    FAKE_PKGS="docker-ce" PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" remove >/dev/null || true
+    grep -q 'Docker ' "$GUM_CALL_LOG"
+    ! grep -q 'Tailscale ' "$GUM_CALL_LOG"
+    grep -q 'opencode' "$GUM_CALL_LOG"
+    grep -q 'codex' "$GUM_CALL_LOG"
+    grep -q 'claude-code.*\[folders only\]' "$GUM_CALL_LOG"
+    ! grep -q 'antigravity-cli' "$GUM_CALL_LOG"
+    ! grep -q 'pi ' "$GUM_CALL_LOG"
+    ! grep -q 'hunk ' "$GUM_CALL_LOG"
+
+    # When all AI CLIs are installed, install picker hides AI CLIs and pick_ai_tools_interactive prints clear message.
+    : >"$GUM_CALL_LOG"; printf '0\n' >"$GUM_STEP_FILE"
+    all_ai_out="$(FAKE_ALL_AI=1 PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" install)"
+    ! grep -q 'AI CLIs' "$GUM_CALL_LOG"
+    grep -q 'All AI CLIs are already installed.' <<<"$all_ai_out"
+
+    # When nothing is installed and no leftover folders exist, remove picker prints clear message.
+    rm -rf "$HOME/.claude"
+    cat >"$pwork/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+    chmod +x "$pwork/bin/mise"
+    rem_empty="$(FAKE_PKGS="" PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" remove)"
+    grep -q 'No optional components are currently installed.' <<<"$rem_empty"
+  )
 )
 
 # devbox doctor & devbox status: healthy sandboxed run exits 0; missing referenced startup.sh exits 1.
@@ -437,27 +523,38 @@ STUB
   for util in bash dirname cat grep head uname awk sed env; do
     ln -snf "$(command -v "$util")" "$work/sysbin/$util"
   done
-  printf 'WITHOUT_DOCKER=1\nWITHOUT_AI=0\nAI_TOOLS=opencode\n' >"$HOME/.config/devbox/config"
-  set +e
-  ai_miss_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
-  rc_ai_miss=$?
-  set -e
-  (( rc_ai_miss == 0 ))
-  grep -q 'Docker: skipped (WITHOUT_DOCKER=1)' <<<"$ai_miss_out"
-  grep -q 'AI CLIs missing from PATH: opencode' <<<"$ai_miss_out"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/opencode"
-  chmod +x "$work/bin/opencode"
-  ai_ok_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
-  grep -q 'AI CLIs installed: opencode' <<<"$ai_ok_out"
-  grep -q 'Summary: 0 errors, 0 warnings' <<<"$ai_ok_out"
-
-  # devbox doctor rejects stale shims and recognizes mise-installed aliases even off PATH.
-  mkdir -p "$work/devbox-doc/bin/devbox-sub" "$work/devbox-doc/scripts" "$HOME/.local/share/mise/shims" "$HOME/.config/mise"
+  mkdir -p "$work/devbox-doc/bin/devbox-sub" "$work/devbox-doc/scripts"
   cp "$ROOT/bin/devbox" "$work/devbox-doc/bin/devbox"
   cp "$ROOT/bin/devbox-sub/"*.sh "$work/devbox-doc/bin/devbox-sub/"
   cp "$ROOT/scripts/lib.sh" "$work/devbox-doc/scripts/lib.sh"
   cp "$ROOT/scripts/ai-tools.sh" "$work/devbox-doc/scripts/ai-tools.sh"
   printf '\nfind_mise() { command -v mise; }\n' >>"$work/devbox-doc/scripts/lib.sh"
+  printf 'WITHOUT_DOCKER=1\nWITHOUT_AI=0\nAI_TOOLS=opencode\n' >"$HOME/.config/devbox/config"
+  # External opencode binary outside mise is ignored by AI CLI detection.
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/opencode"
+  chmod +x "$work/bin/opencode"
+  set +e
+  ai_miss_out="$(PATH="$work/bin:$work/sysbin" "$work/devbox-doc/bin/devbox" doctor)"
+  rc_ai_miss=$?
+  set -e
+  (( rc_ai_miss == 0 ))
+  grep -q 'Docker: skipped (WITHOUT_DOCKER=1)' <<<"$ai_miss_out"
+  grep -q 'AI CLIs not installed: opencode' <<<"$ai_miss_out"
+  cat >"$work/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" ls --global --installed --no-header"|*" ls --installed --no-header")
+    printf 'opencode  1.0.0    ~/.config/mise/config.toml  latest\n'
+    ;;
+esac
+STUB
+  chmod +x "$work/bin/mise"
+  ai_ok_out="$(PATH="$work/bin:$work/sysbin" "$work/devbox-doc/bin/devbox" doctor)"
+  grep -q 'AI CLIs installed: opencode' <<<"$ai_ok_out"
+  grep -q 'Summary: 0 errors, 0 warnings' <<<"$ai_ok_out"
+
+  # devbox doctor rejects stale shims and recognizes mise-installed aliases even off PATH.
+  mkdir -p "$HOME/.local/share/mise/shims" "$HOME/.config/mise"
   printf '#!/usr/bin/env bash\nexit 1\n' >"$HOME/.local/share/mise/shims/claude"
   chmod +x "$HOME/.local/share/mise/shims/claude"
   printf '[tools]\nclaude-code = "latest"\nagy = "latest"\n' >"$HOME/.config/mise/config.toml"
@@ -472,21 +569,31 @@ esac
 STUB
   chmod +x "$work/bin/mise"
   stale_doc_out="$(PATH="$HOME/.local/share/mise/shims:$work/bin:$work/sysbin" "$work/devbox-doc/bin/devbox" doctor)"
-  grep -q 'AI CLIs installed: antigravity-cli (mise 1.6.6)' <<<"$stale_doc_out"
-  grep -q 'AI CLIs missing from PATH: claude-code' <<<"$stale_doc_out"
-  rm -rf "$HOME/.local/share/mise" "$HOME/.config/mise" "$work/devbox-doc"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/mise"
+  grep -q 'AI CLIs installed: antigravity-cli' <<<"$stale_doc_out"
+  grep -q 'AI CLIs not installed: claude-code' <<<"$stale_doc_out"
+  rm -rf "$HOME/.local/share/mise" "$HOME/.config/mise"
+  cat >"$work/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" ls --global --installed --no-header"|*" ls --installed --no-header")
+    printf 'opencode  1.0.0    ~/.config/mise/config.toml  latest\n'
+    ;;
+esac
+STUB
   chmod +x "$work/bin/mise"
   printf 'WITHOUT_DOCKER=1\nWITHOUT_AI=0\nAI_TOOLS=opencode\n' >"$HOME/.config/devbox/config"
 
   # devbox doctor warns on orphan AI CLI folders and suggests devbox clean --orphans.
   mkdir -p "$HOME/.codex"
-  orphan_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
+  orphan_out="$(PATH="$work/bin:$work/sysbin" "$work/devbox-doc/bin/devbox" doctor)"
   grep -q 'Leftover AI CLI folders found (1 paths)' <<<"$orphan_out"
   grep -q 'devbox clean --orphans' <<<"$orphan_out"
   rm -rf "$HOME/.codex"
-  clean_doc_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
+  clean_doc_out="$(PATH="$work/bin:$work/sysbin" "$work/devbox-doc/bin/devbox" doctor)"
   grep -q 'Summary: 0 errors, 0 warnings' <<<"$clean_doc_out"
+  rm -rf "$work/devbox-doc"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/mise"
+  chmod +x "$work/bin/mise"
   rm -f "$HOME/.config/devbox/config" "$work/bin/opencode"
   cat >"$work/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash

@@ -294,7 +294,7 @@ mise_config_has_tool() {
 }
 
 ai_tool_install_state() {
-  local id bin ver="" ext="" name
+  local id ver="" name
   id="$(canonical_ai_tool "$1")" || return 1
   mise_inventory_load
 
@@ -302,16 +302,11 @@ ai_tool_install_state() {
   mapfile -t names < <(ai_tool_mise_names "$id")
 
   if ver="$(mise_tool_global_version "${names[@]}")"; then
-    printf 'mise:%s' "$ver"
+    printf 'installed:%s' "$ver"
     return 0
   fi
   if ver="$(mise_tool_any_version "${names[@]}")"; then
-    printf 'mise-unused:%s' "$ver"
-    return 0
-  fi
-  bin="$(ai_tool_binary "$id")"
-  if ext="$(non_shim_binary_path "$bin")"; then
-    printf 'external:%s' "$ext"
+    printf 'unused:%s' "$ver"
     return 0
   fi
   for name in "${names[@]}"; do
@@ -327,7 +322,28 @@ ai_tool_installed() {
   local state
   state="$(ai_tool_install_state "$1")" || return 1
   case "$state" in
-    mise:*|mise-unused:*|external:*) return 0 ;;
+    installed:*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+component_is_installed() {
+  local status=""
+  case "${1:-}" in
+    docker)
+      status="$(dpkg-query -W -f='${db:Status-Status}' docker-ce 2>/dev/null || true)"
+      [[ $status == "installed" ]]
+      ;;
+    tailscale)
+      status="$(dpkg-query -W -f='${db:Status-Status}' tailscale 2>/dev/null || true)"
+      [[ $status == "installed" ]]
+      ;;
+    fonts)
+      compgen -G "$HOME/.local/share/fonts/JetBrainsMonoNerdFont/*.ttf" >/dev/null 2>&1
+      ;;
+    node)
+      mise_tool_global_version node >/dev/null 2>&1
+      ;;
     *) return 1 ;;
   esac
 }
@@ -502,6 +518,13 @@ path_human_size() {
   printf '%s' "${sz:-?}"
 }
 
+paths_total_human_size() {
+  (( $# > 0 )) || { printf '0B'; return 0; }
+  local sz=""
+  sz="$(du -sch -- "$@" 2>/dev/null | awk 'END { print $1 }')" || sz=""
+  printf '%s' "${sz:-?}"
+}
+
 collect_existing_ai_tool_paths() {
   local id
   id="$(canonical_ai_tool "$1")" || return 1
@@ -532,16 +555,17 @@ collect_orphan_ai_paths() {
   local -A active=()
   mapfile -t enabled < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
 
-  local tool path
+  local tool state path
   for tool in "${enabled[@]}"; do
     [[ -n $tool ]] && active[$tool]=1
   done
 
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     [[ -n ${active[$tool]:-} ]] && continue
-    if ai_tool_installed "$tool"; then
-      continue
-    fi
+    state="$(ai_tool_install_state "$tool")"
+    case "$state" in
+      installed:*|unused:*) continue ;;
+    esac
     while IFS= read -r path; do
       [[ -n $path ]] && printf '%s\n' "$path"
     done < <(collect_existing_ai_tool_paths "$tool")
