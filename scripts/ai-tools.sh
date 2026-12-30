@@ -165,11 +165,7 @@ non_shim_binary_path() {
 }
 
 mise_inventory_load() {
-  local force=0
-  if [[ ${1:-} == "--force" ]]; then
-    force=1
-  fi
-  if (( _MISE_INVENTORY_LOADED == 1 && force == 0 )); then
+  if (( _MISE_INVENTORY_LOADED == 1 )); then
     return 0
   fi
 
