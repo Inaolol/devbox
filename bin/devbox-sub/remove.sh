@@ -143,18 +143,11 @@ remove_ai_tools() {
     confirm_if_needed "Continue removing ${targets[*]}?" || exit 0
   fi
 
-  local mise_bin ext
+  local mise_bin
   mise_bin="$(find_mise)"
   if [[ -n $mise_bin ]]; then
     mise_remove_tools "$mise_bin" "${unuse_specs[@]}"
   fi
-
-  for tool in "${targets[@]}"; do
-    ext="$(non_shim_binary_path "$(ai_tool_binary "$tool")" || true)"
-    if [[ -n $ext ]]; then
-      echo "Note: '$tool' is also installed outside mise at $ext (not managed by DevBox)."
-    fi
-  done
 
   if (( dry_run == 0 )); then
     if [[ $mode == "all" ]]; then
@@ -206,49 +199,33 @@ remove_ai_tools() {
 
 pick_ai_tools_to_remove() {
   require_gum
-  load_devbox_config
   mise_inventory_load
-  local -a enabled=() options=()
-  local -A is_enabled=()
-  mapfile -t enabled < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
-  local tool
-  for tool in "${enabled[@]}"; do
-    [[ -n $tool ]] && is_enabled[$tool]=1
-  done
+  local -a options=() paths=()
+  local tool label state
 
-  local label state status has_data
-  local -a paths=()
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
-    has_data=0
-    mapfile -t paths < <(collect_existing_ai_tool_paths "$tool")
-    (( ${#paths[@]} > 0 )) && has_data=1
     state="$(ai_tool_install_state "$tool")"
+    label="$(ai_tool_label "$tool")"
     case "$state" in
-      mise:*) status="mise ${state#mise:}" ;;
-      mise-unused:*) status="mise unused ${state#mise-unused:}" ;;
-      external:*) status="external" ;;
-      missing) status="missing in mise" ;;
+      installed:*|unused:*)
+        options+=("$(printf '%-16s %s' "$tool" "$label")")
+        ;;
       *)
-        if [[ -n ${is_enabled[$tool]:-} ]]; then
-          status="configured"
-        elif (( has_data == 1 )); then
-          status="folders only"
-        else
-          continue
+        mapfile -t paths < <(collect_existing_ai_tool_paths "$tool")
+        if (( ${#paths[@]} > 0 )); then
+          options+=("$(printf '%-16s %s [folders only]' "$tool" "$label")")
         fi
         ;;
     esac
-    label="$(ai_tool_label "$tool")"
-    options+=("$(printf '%-16s %s [%s]' "$tool" "$label" "$status")")
   done
 
   if (( ${#options[@]} == 0 )); then
-    echo "No AI CLIs or leftover AI CLI folders found."
+    echo "No AI CLIs are installed."
     exit 0
   fi
 
   local raw_choices=""
-  gum_choose_multi raw_choices "Select AI CLIs to remove (Space or x to check [✓], Enter to confirm)" "${options[@]}" || exit 0
+  gum_choose_multi raw_choices "Select AI CLIs to remove (x to select [✓], Enter to confirm)" "${options[@]}" || exit 0
 
   local -a chosen=()
   local line id
@@ -402,15 +379,50 @@ remove_node() {
 
 if (( ${#args[@]} == 0 )); then
   require_gum
-  choice="$(gum choose \
-    "AI CLIs        Pick specific AI CLIs to remove" \
-    "All AI CLIs    Remove every DevBox AI CLI and opt out" \
-    "Docker         Remove Docker Engine, Compose, and opt out" \
-    "Tailscale      Remove Tailscale from this server" \
-    "Nerd Font      Remove JetBrainsMono Nerd Font (~150MB)" \
-    "Node.js        Remove global mise Node.js" \
-    "<< Back        " \
-    --height 9 --header "Remove components")" || exit_back
+  mise_inventory_load
+  removable_ai_count=0
+  for tool in "${DEVBOX_AI_TOOLS[@]}"; do
+    state="$(ai_tool_install_state "$tool")"
+    case "$state" in
+      installed:*|unused:*) removable_ai_count=$((removable_ai_count + 1)) ;;
+      *)
+        mapfile -t _rem_paths < <(collect_existing_ai_tool_paths "$tool")
+        if (( ${#_rem_paths[@]} > 0 )); then
+          removable_ai_count=$((removable_ai_count + 1))
+        fi
+        ;;
+    esac
+  done
+
+  menu_options=()
+  if (( removable_ai_count > 0 )); then
+    menu_options+=(
+      "AI CLIs        Pick specific AI CLIs to remove ($removable_ai_count installed)"
+      "All AI CLIs    Remove every DevBox AI CLI and opt out"
+    )
+  fi
+  if component_is_installed docker; then
+    menu_options+=("Docker         Remove Docker Engine, Compose, and opt out")
+  fi
+  if component_is_installed tailscale; then
+    menu_options+=("Tailscale      Remove Tailscale from this server")
+  fi
+  if [[ -e $HOME/.local/share/fonts/JetBrainsMonoNerdFont ]]; then
+    menu_options+=("Nerd Font      Remove JetBrainsMono Nerd Font (~150MB)")
+  fi
+  if mise_tool_global_version node >/dev/null 2>&1 || mise_tool_any_version node >/dev/null 2>&1; then
+    menu_options+=("Node.js        Remove global mise Node.js")
+  fi
+
+  if (( ${#menu_options[@]} == 0 )); then
+    echo "No optional components are currently installed."
+    exit 0
+  fi
+
+  menu_options+=("<< Back        ")
+  menu_height=$(( ${#menu_options[@]} + 2 ))
+  choice="$(gum choose "${menu_options[@]}" \
+    --height "$menu_height" --header "Remove components")" || exit_back
 
   case "$choice" in
     ""|"<< Back"*) exit_back ;;

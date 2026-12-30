@@ -46,7 +46,7 @@ gum_choose_multi() {
     exit_back
   fi
   if [[ -z $raw ]]; then
-    echo "Nothing selected — press Space or x to check items ([✓]) before pressing Enter." >&2
+    echo "Nothing selected — press x to select items ([✓]) before pressing Enter." >&2
     return 1
   fi
   printf -v "$__out_var" '%s' "$raw"

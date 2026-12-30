@@ -132,7 +132,7 @@ if (( explicit == 0 )); then
     fi
 
     raw_choices=""
-    gum_choose_multi raw_choices "Select cleanup categories (Space or x to check [✓], Enter to confirm)" "${options[@]}" || exit 0
+    gum_choose_multi raw_choices "Select cleanup categories (x to select [✓], Enter to confirm)" "${options[@]}" || exit 0
     while IFS= read -r line; do
       case "$line" in
         mise*) sel_mise=1 ;;

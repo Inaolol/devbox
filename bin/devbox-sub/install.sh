@@ -70,22 +70,23 @@ pick_ai_tools_interactive() {
   require_gum
   mise_inventory_load
   local -a options=()
-  local tool label state status
+  local tool label state
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
-    label="$(ai_tool_label "$tool")"
     state="$(ai_tool_install_state "$tool")"
     case "$state" in
-      mise:*) status="mise ${state#mise:}" ;;
-      mise-unused:*) status="mise unused ${state#mise-unused:}" ;;
-      external:*) status="external" ;;
-      missing) status="missing in mise" ;;
-      *) status="not installed" ;;
+      installed:*) continue ;;
     esac
-    options+=("$(printf '%-16s %s [%s]' "$tool" "$label" "$status")")
+    label="$(ai_tool_label "$tool")"
+    options+=("$(printf '%-16s %s' "$tool" "$label")")
   done
 
+  if (( ${#options[@]} == 0 )); then
+    echo "All AI CLIs are already installed."
+    exit 0
+  fi
+
   local raw_choices=""
-  gum_choose_multi raw_choices "Select AI CLIs to install (Space or x to check [✓], Enter to confirm)" "${options[@]}" || exit 0
+  gum_choose_multi raw_choices "Select AI CLIs to install (x to select [✓], Enter to confirm)" "${options[@]}" || exit 0
 
   local -a chosen=()
   local line id
@@ -105,15 +106,41 @@ esac
 
 if [[ -z $app ]]; then
   require_gum
-  choice="$(gum choose \
-    "AI CLIs        Choose specific AI CLIs (OpenCode, Claude Code, Codex, Antigravity, Pi, Hunk)" \
-    "Docker         Docker Engine, Compose, and log rotation" \
-    "Tailscale      Mesh VPN / private tailnet" \
-    "Nerd Font      JetBrainsMono Nerd Font (local GUI terminals)" \
-    "Configs        Re-apply DevBox shell, herdr, tmux, and Neovim configs" \
-    "> All          Re-run every default installer" \
-    "<< Back        " \
-    --height 10 --header "Install components")" || exit_back
+  mise_inventory_load
+  missing_ai_count=0
+  for tool in "${DEVBOX_AI_TOOLS[@]}"; do
+    state="$(ai_tool_install_state "$tool")"
+    case "$state" in
+      installed:*) ;;
+      *) missing_ai_count=$((missing_ai_count + 1)) ;;
+    esac
+  done
+
+  menu_options=()
+  if (( missing_ai_count > 0 )); then
+    menu_options+=("AI CLIs        Choose AI CLIs to install ($missing_ai_count available)")
+  fi
+  if ! component_is_installed docker; then
+    menu_options+=("Docker         Docker Engine, Compose, and log rotation")
+  fi
+  if ! component_is_installed tailscale; then
+    menu_options+=("Tailscale      Mesh VPN / private tailnet")
+  fi
+  if ! component_is_installed fonts; then
+    menu_options+=("Nerd Font      JetBrainsMono Nerd Font (local GUI terminals)")
+  fi
+  if ! component_is_installed node; then
+    menu_options+=("Node.js        Global Node.js via mise")
+  fi
+  menu_options+=(
+    "Configs        Re-apply DevBox shell, herdr, tmux, and Neovim configs"
+    "> All          Re-run every default installer"
+    "<< Back        "
+  )
+
+  menu_height=$(( ${#menu_options[@]} + 2 ))
+  choice="$(gum choose "${menu_options[@]}" \
+    --height "$menu_height" --header "Install components")" || exit_back
 
   case "$choice" in
     ""|"<< Back"*) exit_back ;;
@@ -122,6 +149,7 @@ if [[ -z $app ]]; then
     "Docker"*) app="docker" ;;
     "Tailscale"*) app="tailscale" ;;
     "Nerd Font"*) app="fonts" ;;
+    "Node.js"*) app="node" ;;
     "Configs"*) app="configs" ;;
   esac
 fi
