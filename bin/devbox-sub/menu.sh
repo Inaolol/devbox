@@ -80,8 +80,7 @@ while :; do
   (( rc == 3 )) && continue
   [[ $sub == "help" ]] && exit 0
   echo
-  printf 'devbox: press Enter to return to the menu '
-  read -r || true
+  gum choose "<< Back" --height 2 --header "" --no-show-help >/dev/null || true
   if [[ $sub == "update" ]] && (( rc == 0 )); then
     exec "$DEVBOX_PATH/bin/devbox"
   fi
