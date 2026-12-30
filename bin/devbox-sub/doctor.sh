@@ -176,7 +176,7 @@ check_shell_and_multiplexer() {
     ok "Startup script: $startup_sh present"
   fi
 
-  local bin
+  local bin mise_name
   local -a present_bins=() missing_optional=()
   if command -v mise >/dev/null 2>&1; then
     present_bins+=(mise)
@@ -185,8 +185,16 @@ check_shell_and_multiplexer() {
     add_hint "devbox install all"
   fi
 
+  local -A core_mise_map=([herdr]=herdr [nvim]=neovim [starship]=starship)
   for bin in herdr tmux nvim starship gh gum; do
-    if command -v "$bin" >/dev/null 2>&1; then
+    mise_name="${core_mise_map[$bin]:-}"
+    if [[ -n $mise_name ]]; then
+      if mise_tool_global_version "$mise_name" >/dev/null 2>&1 || non_shim_binary_path "$bin" >/dev/null 2>&1; then
+        present_bins+=("$bin")
+      else
+        missing_optional+=("$bin")
+      fi
+    elif command -v "$bin" >/dev/null 2>&1; then
       present_bins+=("$bin")
     else
       missing_optional+=("$bin")
@@ -286,15 +294,16 @@ check_devbox_state() {
     ok "AI CLIs: skipped (WITHOUT_AI=1)"
   elif (( DEVBOX_CFG_AI_TOOLS_SET == 1 )); then
     local -a selected_ai=() present_ai=() missing_ai=()
-    local ai_id ai_bin
+    local ai_id ai_state
     mapfile -t selected_ai < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
     for ai_id in "${selected_ai[@]}"; do
-      ai_bin="$(ai_tool_binary "$ai_id")"
-      if command -v "$ai_bin" >/dev/null 2>&1; then
-        present_ai+=("$ai_id")
-      else
-        missing_ai+=("$ai_id")
-      fi
+      ai_state="$(ai_tool_install_state "$ai_id")"
+      case "$ai_state" in
+        mise:*) present_ai+=("$ai_id (mise ${ai_state#mise:})") ;;
+        mise-unused:*) present_ai+=("$ai_id (mise unused ${ai_state#mise-unused:})") ;;
+        external:*) present_ai+=("$ai_id") ;;
+        *) missing_ai+=("$ai_id") ;;
+      esac
     done
     if (( ${#present_ai[@]} > 0 )); then
       ok "AI CLIs installed: ${present_ai[*]}"
@@ -305,12 +314,14 @@ check_devbox_state() {
     fi
   else
     local -a detected_ai=()
-    local ai_id ai_bin
+    local ai_id ai_state
     for ai_id in "${DEVBOX_AI_TOOLS[@]}"; do
-      ai_bin="$(ai_tool_binary "$ai_id")"
-      if command -v "$ai_bin" >/dev/null 2>&1; then
-        detected_ai+=("$ai_id")
-      fi
+      ai_state="$(ai_tool_install_state "$ai_id")"
+      case "$ai_state" in
+        mise:*) detected_ai+=("$ai_id (mise ${ai_state#mise:})") ;;
+        mise-unused:*) detected_ai+=("$ai_id (mise unused ${ai_state#mise-unused:})") ;;
+        external:*) detected_ai+=("$ai_id") ;;
+      esac
     done
     if (( ${#detected_ai[@]} > 0 )); then
       ok "AI CLIs installed: ${detected_ai[*]}"
@@ -349,6 +360,7 @@ check_devbox_state() {
 }
 
 load_devbox_config
+mise_inventory_load
 
 printf '%sDevBox Doctor%s\n' "$_c_bold" "$_c_reset"
 check_system_and_services

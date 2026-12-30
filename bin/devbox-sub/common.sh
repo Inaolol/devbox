@@ -22,6 +22,36 @@ require_gum() {
   return 1
 }
 
+exit_back() {
+  if (( ${DEVBOX_MENU:-0} == 1 )); then
+    exit 3
+  fi
+  exit 0
+}
+
+gum_choose_multi() {
+  local __out_var="$1" header="$2"
+  shift 2
+  local raw="" rc=0
+  if raw="$(gum choose --no-limit --height 10 \
+    --selected-prefix="[✓] " \
+    --unselected-prefix="[ ] " \
+    --cursor-prefix="[ ] " \
+    --header "$header" "$@")"; then
+    rc=0
+  else
+    rc=$?
+  fi
+  if (( rc != 0 )); then
+    exit_back
+  fi
+  if [[ -z $raw ]]; then
+    echo "Nothing selected — press Space or x to check items ([✓]) before pressing Enter." >&2
+    return 1
+  fi
+  printf -v "$__out_var" '%s' "$raw"
+}
+
 resolve_devbox_setup() {
   if [[ -n ${DEVBOX_PATH:-} && -x $DEVBOX_PATH/scripts/devbox-setup ]]; then
     printf '%s\n' "$DEVBOX_PATH/scripts/devbox-setup"

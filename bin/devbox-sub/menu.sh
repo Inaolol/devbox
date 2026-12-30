@@ -50,7 +50,7 @@ run_sub() {
   else
     rc=$?
   fi
-  if (( rc != 0 )); then
+  if (( rc != 0 )) && ! (( rc == 3 && ${DEVBOX_MENU:-0} == 1 )); then
     echo "devbox: '$sub' exited with an error (code $rc)" >&2
   fi
   return "$rc"
@@ -62,6 +62,7 @@ if (( $# > 0 )); then
 fi
 
 require_gum
+export DEVBOX_MENU=1
 
 while :; do
   clear
@@ -76,6 +77,7 @@ while :; do
   else
     rc=$?
   fi
+  (( rc == 3 )) && continue
   [[ $sub == "help" ]] && exit 0
   echo
   printf 'devbox: press Enter to return to the menu '

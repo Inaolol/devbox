@@ -68,21 +68,24 @@ install_ai_subset() {
 
 pick_ai_tools_interactive() {
   require_gum
+  mise_inventory_load
   local -a options=()
-  local tool label status
+  local tool label state status
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     label="$(ai_tool_label "$tool")"
-    if ai_tool_installed "$tool"; then
-      status="installed"
-    else
-      status="not installed"
-    fi
+    state="$(ai_tool_install_state "$tool")"
+    case "$state" in
+      mise:*) status="mise ${state#mise:}" ;;
+      mise-unused:*) status="mise unused ${state#mise-unused:}" ;;
+      external:*) status="external" ;;
+      missing) status="missing in mise" ;;
+      *) status="not installed" ;;
+    esac
     options+=("$(printf '%-16s %s [%s]' "$tool" "$label" "$status")")
   done
 
   local raw_choices=""
-  raw_choices="$(gum choose --no-limit --height 10 --header "Select AI CLIs to install (space to toggle, enter to confirm)" "${options[@]}")" || exit 0
-  [[ -n $raw_choices ]] || exit 0
+  gum_choose_multi raw_choices "Select AI CLIs to install (Space or x to check [✓], Enter to confirm)" "${options[@]}" || exit 0
 
   local -a chosen=()
   local line id
@@ -110,10 +113,10 @@ if [[ -z $app ]]; then
     "Configs        Re-apply DevBox shell, herdr, tmux, and Neovim configs" \
     "> All          Re-run every default installer" \
     "<< Back        " \
-    --height 10 --header "Install components")" || exit 0
+    --height 10 --header "Install components")" || exit_back
 
   case "$choice" in
-    ""|"<< Back"*) exit 0 ;;
+    ""|"<< Back"*) exit_back ;;
     "> All"*) app="all" ;;
     "AI CLIs"*) pick_ai_tools_interactive; exit 0 ;;
     "Docker"*) app="docker" ;;
