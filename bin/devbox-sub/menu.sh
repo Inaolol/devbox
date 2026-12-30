@@ -5,15 +5,16 @@ set -Eeuo pipefail
 source "$DEVBOX_PATH/bin/devbox-sub/common.sh"
 
 show_header() {
+  printf '\n\n'
   cat <<'BANNER'
-██████╗  ███████╗ ██╗   ██╗██████╗  ██████╗  ██╗  ██╗
-██╔══██╗ ██╔════╝ ██║   ██║██╔══██╗ ██╔═══██╗╚██╗██╔╝
-██║  ██║ █████╗   ██║   ██║██████╔╝ ██║   ██║ ╚███╔╝
-██║  ██║ ██╔══╝   ╚██╗ ██╔╝██╔══██╗ ██║   ██║ ██╔██╗
-██████╔╝ ███████╗   ╚████╔╝ ██████╔╝ ╚██████╔╝██╔╝ ██╗
-╚═════╝  ╚══════╝    ╚═══╝  ╚═════╝   ╚═════╝ ╚═╝  ╚═╝
+  ██████╗  ███████╗ ██╗   ██╗██████╗  ██████╗  ██╗  ██╗
+  ██╔══██╗ ██╔════╝ ██║   ██║██╔══██╗ ██╔═══██╗╚██╗██╔╝
+  ██║  ██║ █████╗   ██║   ██║██████╔╝ ██║   ██║ ╚███╔╝
+  ██║  ██║ ██╔══╝   ╚██╗ ██╔╝██╔══██╗ ██║   ██║ ██╔██╗
+  ██████╔╝ ███████╗   ╚████╔╝ ██████╔╝ ╚██████╔╝██╔╝ ██╗
+  ╚═════╝  ╚══════╝    ╚═══╝  ╚═════╝   ╚═════╝ ╚═╝  ╚═╝
 BANNER
-  echo "DevBox — setup and manage your developer server"
+  echo "  DevBox — setup and manage your developer server"
   echo
 }
 
@@ -68,7 +69,7 @@ while :; do
   clear
   show_header
   choice="$(gum choose "Doctor" "Setup" "Startup" "Install" "Remove" "Clean" "Update" "Help" "Quit" \
-    --height 11 --header "DevBox")" || exit 0
+    --height 11 --padding="0 2" --header "DevBox")" || exit 0
   [[ -n $choice ]] || exit 0
   sub="${choice,,}"
   [[ $sub == "quit" ]] && exit 0
@@ -80,7 +81,7 @@ while :; do
   (( rc == 3 )) && continue
   [[ $sub == "help" ]] && exit 0
   echo
-  gum choose "<< Back" --height 2 --header "" --no-show-help >/dev/null || true
+  gum choose "<< Back" --height 2 --header "" --no-show-help --padding="0 2" >/dev/null || true
   if [[ $sub == "update" ]] && (( rc == 0 )); then
     exec "$DEVBOX_PATH/bin/devbox"
   fi

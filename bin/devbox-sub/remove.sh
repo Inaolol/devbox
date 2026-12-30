@@ -422,7 +422,7 @@ if (( ${#args[@]} == 0 )); then
   menu_options+=("<< Back        ")
   menu_height=$(( ${#menu_options[@]} + 2 ))
   choice="$(gum choose "${menu_options[@]}" \
-    --height "$menu_height" --header "Remove components")" || exit_back
+    --height "$menu_height" --padding="0 2" --header "Remove components")" || exit_back
 
   case "$choice" in
     ""|"<< Back"*) exit_back ;;

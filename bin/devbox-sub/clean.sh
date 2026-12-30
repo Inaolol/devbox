@@ -111,8 +111,8 @@ print_inventory() {
 }
 
 if (( explicit == 0 )); then
-  print_inventory
   if (( dry_run == 1 )); then
+    print_inventory
     echo
     echo "[dry-run] No files or caches were deleted."
     exit 0
@@ -120,11 +120,17 @@ if (( explicit == 0 )); then
 
   if [[ -t 0 && -t 1 ]] && command -v gum >/dev/null 2>&1; then
     options=()
-    [[ -n $mise_bin ]] && options+=("mise      Prune unused mise tool versions and clear cache")
-    (( ${#orphan_paths[@]} > 0 )) && options+=("orphans   Remove ${#orphan_paths[@]} leftover AI CLI folder(s)")
-    (( ${#backup_paths[@]} > 0 )) && options+=("backups   Remove ${#backup_paths[@]} DevBox config backup file(s)")
-    (( ${#log_paths[@]} > 0 )) && options+=("logs      Remove ${#log_paths[@]} install log file(s)")
-    (( has_apt == 1 )) && options+=("apt       Run apt-get autoremove and apt-get clean")
+    if [[ -n $mise_bin ]]; then
+      if (( ${#prunable_mise[@]} > 0 )); then
+        options+=("mise      ${#prunable_mise[@]} old tool version(s) + cache")
+      else
+        options+=("mise      Tool download cache")
+      fi
+    fi
+    (( ${#orphan_paths[@]} > 0 )) && options+=("orphans   ${#orphan_paths[@]} leftover AI CLI folder(s) ($(paths_total_human_size "${orphan_paths[@]}"))")
+    (( ${#backup_paths[@]} > 0 )) && options+=("backups   ${#backup_paths[@]} config backup(s) ($(paths_total_human_size "${backup_paths[@]}"))")
+    (( ${#log_paths[@]} > 0 )) && options+=("logs      ${#log_paths[@]} install log(s) ($(paths_total_human_size "${log_paths[@]}"))")
+    (( has_apt == 1 )) && options+=("apt       Unused APT packages & cache")
 
     if (( ${#options[@]} == 0 )); then
       echo "Nothing to clean."
@@ -132,7 +138,7 @@ if (( explicit == 0 )); then
     fi
 
     raw_choices=""
-    gum_choose_multi raw_choices "Select cleanup categories (x to select [✓], Enter to confirm)" "${options[@]}" || exit 0
+    gum_choose_multi raw_choices "Select what to clean (x to select [✓], Enter to confirm)" "${options[@]}" || exit 0
     while IFS= read -r line; do
       case "$line" in
         mise*) sel_mise=1 ;;
@@ -143,6 +149,7 @@ if (( explicit == 0 )); then
       esac
     done <<<"$raw_choices"
   else
+    print_inventory
     echo
     echo "No categories selected. Re-run with --all or any of: --mise --orphans --backups --logs --apt"
     exit 0
@@ -157,44 +164,48 @@ if (( dry_run == 0 && skip_confirm == 0 )); then
   (( sel_logs == 1 )) && chosen+=(logs)
   (( sel_apt == 1 )) && chosen+=(apt)
   (( ${#chosen[@]} > 0 )) || exit 0
-  if (( explicit == 1 )); then
-    echo "Items selected for cleanup:"
-    if (( sel_mise == 1 )); then
-      if [[ -n $mise_bin ]]; then
-        echo "  mise:     $mise_bin prune --yes && cache clear"
+  echo "  Items selected for cleanup:"
+  if (( sel_mise == 1 )); then
+    if [[ -n $mise_bin ]]; then
+      if (( ${#prunable_mise[@]} > 0 )); then
+        echo "    mise:     ${#prunable_mise[@]} old tool version(s) + cache"
       else
-        echo "  mise:     not installed"
+        echo "    mise:     tool download cache"
       fi
-    fi
-    if (( sel_orphans == 1 )); then
-      echo "  orphans:  ${#orphan_paths[@]} leftover AI CLI path(s)"
-      for p in "${orphan_paths[@]}"; do
-        sz="$(path_human_size "$p")"
-        printf '    %s (%s)\n' "$p" "$sz"
-      done
-    fi
-    if (( sel_backups == 1 )); then
-      echo "  backups:  ${#backup_paths[@]} DevBox config backup file(s)"
-      for p in "${backup_paths[@]}"; do
-        sz="$(path_human_size "$p")"
-        printf '    %s (%s)\n' "$p" "$sz"
-      done
-    fi
-    if (( sel_logs == 1 )); then
-      echo "  logs:     ${#log_paths[@]} install log file(s)"
-      for p in "${log_paths[@]}"; do
-        sz="$(path_human_size "$p")"
-        printf '    %s (%s)\n' "$p" "$sz"
-      done
-    fi
-    if (( sel_apt == 1 )); then
-      if (( has_apt == 1 )); then
-        echo "  apt:      sudo apt-get autoremove -y && sudo apt-get clean"
-      else
-        echo "  apt:      not available"
-      fi
+    else
+      echo "    mise:     not installed"
     fi
   fi
+  tilde='~'
+  if (( sel_orphans == 1 )); then
+    echo "    orphans:  ${#orphan_paths[@]} leftover AI CLI folder(s)"
+    for p in "${orphan_paths[@]}"; do
+      sz="$(path_human_size "$p")"
+      printf '      %s (%s)\n' "${p/#"$HOME"/"$tilde"}" "$sz"
+    done
+  fi
+  if (( sel_backups == 1 )); then
+    echo "    backups:  ${#backup_paths[@]} config backup(s)"
+    for p in "${backup_paths[@]}"; do
+      sz="$(path_human_size "$p")"
+      printf '      %s (%s)\n' "${p/#"$HOME"/"$tilde"}" "$sz"
+    done
+  fi
+  if (( sel_logs == 1 )); then
+    echo "    logs:     ${#log_paths[@]} install log(s)"
+    for p in "${log_paths[@]}"; do
+      sz="$(path_human_size "$p")"
+      printf '      %s (%s)\n' "${p/#"$HOME"/"$tilde"}" "$sz"
+    done
+  fi
+  if (( sel_apt == 1 )); then
+    if (( has_apt == 1 )); then
+      echo "    apt:      sudo apt-get autoremove -y && sudo apt-get clean"
+    else
+      echo "    apt:      not available"
+    fi
+  fi
+  echo
   confirm_action "Clean selected categories (${chosen[*]})?" || exit 0
 fi
 

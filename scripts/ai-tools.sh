@@ -518,6 +518,13 @@ path_human_size() {
   printf '%s' "${sz:-?}"
 }
 
+paths_total_human_size() {
+  (( $# > 0 )) || { printf '0B'; return 0; }
+  local sz=""
+  sz="$(du -sch -- "$@" 2>/dev/null | awk 'END { print $1 }')" || sz=""
+  printf '%s' "${sz:-?}"
+}
+
 collect_existing_ai_tool_paths() {
   local id
   id="$(canonical_ai_tool "$1")" || return 1

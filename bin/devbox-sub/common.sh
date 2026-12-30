@@ -33,7 +33,7 @@ gum_choose_multi() {
   local __out_var="$1" header="$2"
   shift 2
   local raw="" rc=0
-  if raw="$(gum choose --no-limit --height 10 \
+  if raw="$(gum choose --no-limit --height 10 --padding="0 2" \
     --selected-prefix="[✓] " \
     --unselected-prefix="[ ] " \
     --cursor-prefix="[ ] " \

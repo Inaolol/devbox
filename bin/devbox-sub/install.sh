@@ -140,7 +140,7 @@ if [[ -z $app ]]; then
 
   menu_height=$(( ${#menu_options[@]} + 2 ))
   choice="$(gum choose "${menu_options[@]}" \
-    --height "$menu_height" --header "Install components")" || exit_back
+    --height "$menu_height" --padding="0 2" --header "Install components")" || exit_back
 
   case "$choice" in
     ""|"<< Back"*) exit_back ;;
