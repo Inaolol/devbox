@@ -29,6 +29,14 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
   grep -q '=== Devbox install completed:' "$work/logs/install.log"
   install_fail_log 3 "false" 2>/dev/null
   grep -q '=== Devbox install FAILED (exit 3)' "$work/logs/install.log"
+
+  # Rotate install.log once it exceeds 5 MiB while preserving mode 0600.
+  truncate -s 5242881 "$work/logs/install.log"
+  install_start_log
+  [[ -f $work/logs/install.log.1 ]]
+  [[ $(stat -c %a "$work/logs/install.log.1") == "600" ]]
+  [[ $(stat -c %a "$work/logs/install.log") == "600" ]]
+  (( $(stat -c %s "$work/logs/install.log") < 1024 ))
 )
 
 # sudo auth: run sudo runs sudo -v before output redirection; require_sudo handles -n, -v, and failure.

@@ -38,12 +38,24 @@ n() {
   fi
 }
 
-alias d='lazydocker'
-alias lzd='lazydocker'
-alias h='herdr'
+if command -v lazydocker >/dev/null 2>&1; then
+  alias d='lazydocker'
+  alias lzd='lazydocker'
+fi
+if command -v herdr >/dev/null 2>&1; then
+  alias h='herdr'
+fi
 alias cls='clear'
-alias dc='docker compose'
+if command -v docker >/dev/null 2>&1; then
+  alias dc='docker compose'
+fi
 alias mup='MISE_MINIMUM_RELEASE_AGE=0 mise up'
-alias agy='agy --dangerously-skip-permissions'
-alias c='opencode --auto'
-alias cy='codex --approve-for-me'
+if command -v agy >/dev/null 2>&1; then
+  alias agy='agy --dangerously-skip-permissions'
+fi
+if command -v opencode >/dev/null 2>&1; then
+  alias c='opencode --auto'
+fi
+if command -v codex >/dev/null 2>&1; then
+  alias cy='codex --approve-for-me'
+fi

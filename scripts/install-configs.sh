@@ -119,13 +119,13 @@ install_configs() {
 
   local upstream_path name target
   # install-terminal and install-ai write [tools] into ~/.config/mise/config.toml.
-  # Omadots' copy would drop that section, so carry it over into the fresh config.toml.
+  # Omadots' copy would drop that section, so carry [tools] and [tools.*] over.
   local mise_tools=""
   if [[ -f $HOME/.config/mise/config.toml ]]; then
     mise_tools="$(awk '
-      /^\[tools\]/ { p=1 }
-      /^\[/ && $0 != "[tools]" && p { exit }
-      p
+      /^\[tools\]/ || /^\[tools\./ { p=1; print; next }
+      /^\[/ && p { p=0 }
+      p { print }
     ' "$HOME/.config/mise/config.toml")"
   fi
 
@@ -152,7 +152,27 @@ install_configs() {
 
   if [[ -n $mise_tools ]]; then
     mkdir -p "$HOME/.config/mise"
-    if [[ ! -f $HOME/.config/mise/config.toml ]] || ! grep -q '^\[tools\]' "$HOME/.config/mise/config.toml"; then
+    local has_mise_tool_entries=0
+    if [[ -f $HOME/.config/mise/config.toml ]] && awk '
+      /^\[tools\]/ || /^\[tools\./ { p=1; next }
+      /^\[/ && p { p=0 }
+      p && $0 !~ /^[[:space:]]*(#.*)?$/ { found=1; exit }
+      END { exit(found ? 0 : 1) }
+    ' "$HOME/.config/mise/config.toml"; then
+      has_mise_tool_entries=1
+    fi
+    if (( has_mise_tool_entries == 0 )); then
+      if [[ -f $HOME/.config/mise/config.toml ]] && grep -qE '^\[tools\][[:space:]]*$' "$HOME/.config/mise/config.toml"; then
+        local stripped_mise
+        stripped_mise="$(mktemp)"
+        register_temp_dir "$stripped_mise"
+        awk '
+          /^\[tools\][[:space:]]*$/ { p=1; next }
+          /^\[/ && p { p=0 }
+          !p { print }
+        ' "$HOME/.config/mise/config.toml" >"$stripped_mise"
+        mv "$stripped_mise" "$HOME/.config/mise/config.toml"
+      fi
       printf '\n%s\n' "$mise_tools" >>"$HOME/.config/mise/config.toml"
     fi
   fi

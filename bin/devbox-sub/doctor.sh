@@ -93,7 +93,9 @@ check_system_and_services() {
   check_os_and_arch
 
   if command -v systemctl >/dev/null 2>&1; then
-    if systemctl is-active --quiet ssh 2>/dev/null; then
+    if systemctl is-active --quiet ssh 2>/dev/null ||
+      systemctl is-active --quiet ssh.socket 2>/dev/null ||
+      systemctl is-active --quiet sshd 2>/dev/null; then
       ok "SSH service: active"
     else
       err_item "SSH service: inactive"
