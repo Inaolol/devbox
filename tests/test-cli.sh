@@ -412,29 +412,82 @@ esac
 STUB
     chmod +x "$pwork/bin/gum" "$pwork/bin/mise" "$pwork/bin/dpkg-query"
 
-    # Install picker hides opencode/codex/docker and shows claude-code/antigravity-cli/pi/hunk/tailscale.
+    # Install picker hides OpenCode/Codex/Docker and shows single-column labels without raw package slugs.
     : >"$GUM_CALL_LOG"; printf '0\n' >"$GUM_STEP_FILE"
     FAKE_PKGS="docker-ce" PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" install >/dev/null || true
     ! grep -q 'Docker ' "$GUM_CALL_LOG"
     grep -q 'Tailscale ' "$GUM_CALL_LOG"
-    grep -q 'claude-code' "$GUM_CALL_LOG"
-    grep -q 'antigravity-cli' "$GUM_CALL_LOG"
-    grep -q 'pi ' "$GUM_CALL_LOG"
-    grep -q 'hunk ' "$GUM_CALL_LOG"
-    ! grep -q 'opencode' "$GUM_CALL_LOG"
-    ! grep -q 'codex' "$GUM_CALL_LOG"
+    install_ai_args="$(tail -n 1 "$GUM_CALL_LOG")"
+    grep -q 'Claude Code' <<<"$install_ai_args"
+    grep -q 'Antigravity CLI' <<<"$install_ai_args"
+    grep -q ' Pi' <<<"$install_ai_args"
+    grep -q 'Hunk (git diff TUI)' <<<"$install_ai_args"
+    ! grep -q 'claude-code' <<<"$install_ai_args"
+    ! grep -q 'antigravity-cli' <<<"$install_ai_args"
+    ! grep -q 'OpenCode' <<<"$install_ai_args"
+    ! grep -q 'Codex' <<<"$install_ai_args"
 
-    # Remove picker shows opencode, codex, claude-code [folders only], docker; hides antigravity-cli/pi/hunk/tailscale.
+    # Selecting display label "Claude Code" resolves back to canonical tool ID "claude-code".
+    cat >"$pwork/bin/gum" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GUM_CALL_LOG"
+step="$(cat "$GUM_STEP_FILE")"
+if [[ $step == "0" ]]; then
+  printf '1\n' >"$GUM_STEP_FILE"
+  printf 'AI CLIs\n'
+else
+  printf 'Claude Code\n'
+fi
+exit 0
+STUB
+    cat >"$pwork/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$MISE_CALLS"
+case "$*" in
+  *" ls --global --installed --no-header"|*" ls --installed --no-header")
+    printf 'opencode  2.7.0    ~/.config/mise/config.toml  latest\n'
+    printf 'codex     0.180.0  ~/.config/mise/config.toml  latest\n'
+    if [[ ${FAKE_ALL_AI:-0} == "1" ]]; then
+      printf 'claude-code  2.0.0  ~/.config/mise/config.toml  latest\n'
+      printf 'agy          1.6.6  ~/.config/mise/config.toml  latest\n'
+      printf 'pi           1.0.0  ~/.config/mise/config.toml  latest\n'
+      printf 'aqua:modem-dev/hunk  0.27.0  ~/.config/mise/config.toml  latest\n'
+    fi
+    ;;
+esac
+STUB
+    chmod +x "$pwork/bin/gum" "$pwork/bin/mise"
+    : >"$GUM_CALL_LOG"; : >"$MISE_CALLS"; printf '0\n' >"$GUM_STEP_FILE"
+    FAKE_PKGS="docker-ce" PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" install >/dev/null
+    grep -qx 'use --global --yes node claude-code' "$MISE_CALLS"
+
+    # Restore cancelling gum stub for remaining picker checks.
+    cat >"$pwork/bin/gum" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$GUM_CALL_LOG"
+step="$(cat "$GUM_STEP_FILE")"
+if [[ $step == "0" ]]; then
+  printf '1\n' >"$GUM_STEP_FILE"
+  printf 'AI CLIs\n'
+  exit 0
+fi
+exit 130
+STUB
+    chmod +x "$pwork/bin/gum"
+
+    # Remove picker shows OpenCode, Codex, Claude Code [folders only], Docker; hides others and raw slugs.
     : >"$GUM_CALL_LOG"; printf '0\n' >"$GUM_STEP_FILE"
     FAKE_PKGS="docker-ce" PATH="$pwork/bin:$PATH" "$devbox_root/bin/devbox" remove >/dev/null || true
     grep -q 'Docker ' "$GUM_CALL_LOG"
     ! grep -q 'Tailscale ' "$GUM_CALL_LOG"
-    grep -q 'opencode' "$GUM_CALL_LOG"
-    grep -q 'codex' "$GUM_CALL_LOG"
-    grep -q 'claude-code.*\[folders only\]' "$GUM_CALL_LOG"
-    ! grep -q 'antigravity-cli' "$GUM_CALL_LOG"
-    ! grep -q 'pi ' "$GUM_CALL_LOG"
-    ! grep -q 'hunk ' "$GUM_CALL_LOG"
+    remove_ai_args="$(tail -n 1 "$GUM_CALL_LOG")"
+    grep -q 'OpenCode' <<<"$remove_ai_args"
+    grep -q 'Codex' <<<"$remove_ai_args"
+    grep -q 'Claude Code \[folders only\]' <<<"$remove_ai_args"
+    ! grep -q 'claude-code' <<<"$remove_ai_args"
+    ! grep -q 'Antigravity CLI' <<<"$remove_ai_args"
+    ! grep -q ' Pi' <<<"$remove_ai_args"
+    ! grep -q 'Hunk (git diff TUI)' <<<"$remove_ai_args"
 
     # When all AI CLIs are installed, install picker hides AI CLIs and pick_ai_tools_interactive prints clear message.
     : >"$GUM_CALL_LOG"; printf '0\n' >"$GUM_STEP_FILE"
