@@ -69,13 +69,21 @@ for log_candidate in "$HOME/.local/state/devbox/install.log" "$HOME/.local/state
 done
 
 mise_bin="$(find_mise)"
+prunable_mise=()
+if [[ -n $mise_bin && -x $mise_bin ]]; then
+  mapfile -t prunable_mise < <("$mise_bin" -C "$HOME" ls --prunable --no-header </dev/null 2>/dev/null || true)
+fi
 has_apt=0
 command -v apt-get >/dev/null 2>&1 && has_apt=1
 
 print_inventory() {
   echo "DevBox cleanup inventory:"
   if [[ -n $mise_bin ]]; then
-    echo "  mise:     available ($mise_bin prune --yes && cache clear)"
+    if (( ${#prunable_mise[@]} > 0 )); then
+      echo "  mise:     ${#prunable_mise[@]} prunable version(s) + cache ($mise_bin prune --yes && cache clear)"
+    else
+      echo "  mise:     available ($mise_bin prune --yes && cache clear)"
+    fi
   else
     echo "  mise:     not installed"
   fi
@@ -123,8 +131,8 @@ if (( explicit == 0 )); then
       exit 0
     fi
 
-    raw_choices="$(gum choose --no-limit --height 8 --header "Select cleanup categories (space to toggle, enter to confirm)" "${options[@]}")" || exit 0
-    [[ -n $raw_choices ]] || exit 0
+    raw_choices=""
+    gum_choose_multi raw_choices "Select cleanup categories (Space or x to check [✓], Enter to confirm)" "${options[@]}" || exit 0
     while IFS= read -r line; do
       case "$line" in
         mise*) sel_mise=1 ;;

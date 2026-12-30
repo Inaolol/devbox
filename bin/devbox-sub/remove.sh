@@ -105,29 +105,18 @@ remove_ai_tools() {
   local -a targets=("$@")
   (( ${#targets[@]} > 0 )) || return 0
 
+  mise_inventory_load
   local -a unuse_specs=()
   local -A seen_specs=()
   local tool spec
   for tool in "${targets[@]}"; do
     while IFS= read -r spec; do
       [[ -n $spec ]] || continue
-      if [[ $spec == "hunk" ]]; then
-        # Only pass bare 'hunk' when explicitly listed as 'hunk' under [tools].
-        local cfg="${MISE_GLOBAL_CONFIG_FILE:-$HOME/.config/mise/config.toml}"
-        if [[ ! -r $cfg ]] || ! awk '
-          /^\[tools\]/ { p=1; next }
-          /^\[/ { p=0 }
-          p && /^[[:space:]]*hunk[[:space:]]*=/ { found=1; exit }
-          END { exit(found ? 0 : 1) }
-        ' "$cfg"; then
-          continue
-        fi
-      fi
       if [[ -z ${seen_specs[$spec]:-} ]]; then
         seen_specs[$spec]=1
         unuse_specs+=("$spec")
       fi
-    done < <(ai_tool_mise_unuse_specs "$tool")
+    done < <(mise_matching_specs_for_tool "$tool")
   done
 
   local include_agents=0
@@ -154,11 +143,18 @@ remove_ai_tools() {
     confirm_if_needed "Continue removing ${targets[*]}?" || exit 0
   fi
 
-  local mise_bin
+  local mise_bin ext
   mise_bin="$(find_mise)"
   if [[ -n $mise_bin ]]; then
     mise_remove_tools "$mise_bin" "${unuse_specs[@]}"
   fi
+
+  for tool in "${targets[@]}"; do
+    ext="$(non_shim_binary_path "$(ai_tool_binary "$tool")" || true)"
+    if [[ -n $ext ]]; then
+      echo "Note: '$tool' is also installed outside mise at $ext (not managed by DevBox)."
+    fi
+  done
 
   if (( dry_run == 0 )); then
     if [[ $mode == "all" ]]; then
@@ -211,6 +207,7 @@ remove_ai_tools() {
 pick_ai_tools_to_remove() {
   require_gum
   load_devbox_config
+  mise_inventory_load
   local -a enabled=() options=()
   local -A is_enabled=()
   mapfile -t enabled < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
@@ -219,21 +216,28 @@ pick_ai_tools_to_remove() {
     [[ -n $tool ]] && is_enabled[$tool]=1
   done
 
-  local label status has_data
+  local label state status has_data
   local -a paths=()
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     has_data=0
     mapfile -t paths < <(collect_existing_ai_tool_paths "$tool")
     (( ${#paths[@]} > 0 )) && has_data=1
-    if ai_tool_installed "$tool"; then
-      status="installed"
-    elif [[ -n ${is_enabled[$tool]:-} ]]; then
-      status="configured"
-    elif (( has_data == 1 )); then
-      status="folders only"
-    else
-      continue
-    fi
+    state="$(ai_tool_install_state "$tool")"
+    case "$state" in
+      mise:*) status="mise ${state#mise:}" ;;
+      mise-unused:*) status="mise unused ${state#mise-unused:}" ;;
+      external:*) status="external" ;;
+      missing) status="missing in mise" ;;
+      *)
+        if [[ -n ${is_enabled[$tool]:-} ]]; then
+          status="configured"
+        elif (( has_data == 1 )); then
+          status="folders only"
+        else
+          continue
+        fi
+        ;;
+    esac
     label="$(ai_tool_label "$tool")"
     options+=("$(printf '%-16s %s [%s]' "$tool" "$label" "$status")")
   done
@@ -244,8 +248,7 @@ pick_ai_tools_to_remove() {
   fi
 
   local raw_choices=""
-  raw_choices="$(gum choose --no-limit --height 10 --header "Select AI CLIs to remove (space to toggle, enter to confirm)" "${options[@]}")" || exit 0
-  [[ -n $raw_choices ]] || exit 0
+  gum_choose_multi raw_choices "Select AI CLIs to remove (Space or x to check [✓], Enter to confirm)" "${options[@]}" || exit 0
 
   local -a chosen=()
   local line id
@@ -407,10 +410,10 @@ if (( ${#args[@]} == 0 )); then
     "Nerd Font      Remove JetBrainsMono Nerd Font (~150MB)" \
     "Node.js        Remove global mise Node.js" \
     "<< Back        " \
-    --height 9 --header "Remove components")" || exit 0
+    --height 9 --header "Remove components")" || exit_back
 
   case "$choice" in
-    ""|"<< Back"*) exit 0 ;;
+    ""|"<< Back"*) exit_back ;;
     "AI CLIs"*) pick_ai_tools_to_remove; exit 0 ;;
     "All AI CLIs"*) args=(ai) ;;
     "Docker"*) args=(docker) ;;

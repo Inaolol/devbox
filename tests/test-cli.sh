@@ -147,6 +147,21 @@ STUB
   PATH="$work/bin:$PATH" bash -c 'source "$1"; confirm_action "Proceed?"' _ "$devbox_root/bin/devbox-sub/common.sh" <<<'y' >/dev/null
   ! PATH="$work/bin:$PATH" bash -c 'source "$1"; confirm_action "Proceed?"' _ "$devbox_root/bin/devbox-sub/common.sh" </dev/null >/dev/null
 
+  # gum_choose_multi explains empty submit and maps cancel to exit 3 inside DEVBOX_MENU=1 (0 outside).
+  empty_gum_err="$(PATH="$work/bin:$PATH" bash -c 'source "$1"; out=""; gum_choose_multi out "Pick" a b' _ "$devbox_root/bin/devbox-sub/common.sh" 2>&1 || true)"
+  grep -q 'Nothing selected — press Space or x' <<<"$empty_gum_err"
+  printf '#!/usr/bin/env bash\nexit 130\n' >"$work/bin/gum"
+  chmod +x "$work/bin/gum"
+  set +e
+  DEVBOX_MENU=1 PATH="$work/bin:$PATH" bash -c 'source "$1"; out=""; gum_choose_multi out "Pick" a b' _ "$devbox_root/bin/devbox-sub/common.sh" >/dev/null 2>&1
+  rc_menu_cancel=$?
+  DEVBOX_MENU=0 PATH="$work/bin:$PATH" bash -c 'source "$1"; out=""; gum_choose_multi out "Pick" a b' _ "$devbox_root/bin/devbox-sub/common.sh" >/dev/null 2>&1
+  rc_cli_cancel=$?
+  set -e
+  (( rc_menu_cancel == 3 && rc_cli_cancel == 0 ))
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/gum"
+  chmod +x "$work/bin/gum"
+
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install tailscale
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install docker
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai </dev/null
@@ -275,6 +290,16 @@ STUB
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove antigravity-cli --purge --yes >/dev/null
   [[ ! -e $HOME/.gemini/antigravity-cli && -f $HOME/.gemini/other.json ]]
 
+  # devbox remove agy resolves mise alias 'agy', unuses it, and runs reshim.
+  mkdir -p "$HOME/.config/mise"
+  printf '[tools]\nagy = "latest"\n' >"$HOME/.config/mise/config.toml"
+  printf 'WITHOUT_AI=0\nAI_TOOLS=antigravity-cli\n' >"$HOME/.config/devbox/config"
+  : >"$MISE_CALLS"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove agy --yes >/dev/null
+  grep -qx 'unuse --global --yes agy' "$MISE_CALLS"
+  grep -qx 'reshim' "$MISE_CALLS"
+  rm -f "$HOME/.config/mise/config.toml"
+
   # docker --purge removes docker packages, repo, keyring, daemon.json, and /var/lib/docker under DEVBOX_SYS_ROOT.
   : >"$sysroot/etc/apt/sources.list.d/docker.list"
   : >"$sysroot/etc/apt/keyrings/docker.asc"
@@ -313,7 +338,19 @@ STUB
   for util in bash dirname cat grep head uname awk sed env find sort du rm mkdir mktemp mv stat chmod cp; do
     ln -snf "$(command -v "$util")" "$work/clean-sysbin/$util"
   done
+  cat >"$work/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$MISE_CALLS"
+case "$*" in
+  *" ls --prunable --no-header")
+    printf 'agy    1.1.27\ncodex  0.153.4\n'
+    ;;
+esac
+(( ${FAKE_MISE_FAIL:-0} == 0 )) || exit 1
+STUB
+  chmod +x "$work/bin/mise"
   dry_clean="$(PATH="$work/bin:$work/clean-sysbin" "$devbox_root/bin/devbox" clean --dry-run)"
+  grep -q 'mise:     2 prunable version(s) + cache' <<<"$dry_clean"
   grep -q 'orphans:  2 leftover AI CLI path' <<<"$dry_clean"
   grep -q 'backups:  2 DevBox config backup file' <<<"$dry_clean"
   grep -q 'logs:     1 install log file' <<<"$dry_clean"
@@ -413,6 +450,34 @@ STUB
   ai_ok_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
   grep -q 'AI CLIs installed: opencode' <<<"$ai_ok_out"
   grep -q 'Summary: 0 errors, 0 warnings' <<<"$ai_ok_out"
+
+  # devbox doctor rejects stale shims and recognizes mise-installed aliases even off PATH.
+  mkdir -p "$work/devbox-doc/bin/devbox-sub" "$work/devbox-doc/scripts" "$HOME/.local/share/mise/shims" "$HOME/.config/mise"
+  cp "$ROOT/bin/devbox" "$work/devbox-doc/bin/devbox"
+  cp "$ROOT/bin/devbox-sub/"*.sh "$work/devbox-doc/bin/devbox-sub/"
+  cp "$ROOT/scripts/lib.sh" "$work/devbox-doc/scripts/lib.sh"
+  cp "$ROOT/scripts/ai-tools.sh" "$work/devbox-doc/scripts/ai-tools.sh"
+  printf '\nfind_mise() { command -v mise; }\n' >>"$work/devbox-doc/scripts/lib.sh"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$HOME/.local/share/mise/shims/claude"
+  chmod +x "$HOME/.local/share/mise/shims/claude"
+  printf '[tools]\nclaude-code = "latest"\nagy = "latest"\n' >"$HOME/.config/mise/config.toml"
+  printf 'WITHOUT_DOCKER=1\nWITHOUT_AI=0\nAI_TOOLS=claude-code,antigravity-cli\n' >"$HOME/.config/devbox/config"
+  cat >"$work/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" ls --global --installed --no-header"|*" ls --installed --no-header")
+    printf 'agy    1.6.6    ~/.config/mise/config.toml  latest\n'
+    ;;
+esac
+STUB
+  chmod +x "$work/bin/mise"
+  stale_doc_out="$(PATH="$HOME/.local/share/mise/shims:$work/bin:$work/sysbin" "$work/devbox-doc/bin/devbox" doctor)"
+  grep -q 'AI CLIs installed: antigravity-cli (mise 1.6.6)' <<<"$stale_doc_out"
+  grep -q 'AI CLIs missing from PATH: claude-code' <<<"$stale_doc_out"
+  rm -rf "$HOME/.local/share/mise" "$HOME/.config/mise" "$work/devbox-doc"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/mise"
+  chmod +x "$work/bin/mise"
+  printf 'WITHOUT_DOCKER=1\nWITHOUT_AI=0\nAI_TOOLS=opencode\n' >"$HOME/.config/devbox/config"
 
   # devbox doctor warns on orphan AI CLI folders and suggests devbox clean --orphans.
   mkdir -p "$HOME/.codex"

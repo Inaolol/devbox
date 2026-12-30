@@ -34,15 +34,32 @@ ai_tool_mise_spec() {
   esac
 }
 
-ai_tool_mise_unuse_specs() {
+ai_tool_mise_names() {
   case "$1" in
-    opencode|claude-code|codex|antigravity-cli|pi) printf '%s\n' "$1" ;;
+    opencode)
+      printf '%s\n' opencode github:anomalyco/opencode npm:@opencode/cli aqua:anomalyco/opencode
+      ;;
+    claude-code)
+      printf '%s\n' claude-code claude aqua:anthropics/claude-code http:claude npm:@anthropic-ai/claude-code
+      ;;
+    codex)
+      printf '%s\n' codex aqua:openai/codex npm:@openai/codex
+      ;;
+    antigravity-cli)
+      printf '%s\n' antigravity-cli agy aqua:google-antigravity/antigravity-cli
+      ;;
+    pi)
+      printf '%s\n' pi aqua:earendil-works/pi github:earendil-works/pi npm:@earendil-works/pi-coding-agent
+      ;;
     hunk)
-      printf 'aqua:modem-dev/hunk\n'
-      printf 'hunk\n'
+      printf '%s\n' aqua:modem-dev/hunk hunk github:modem-dev/hunk
       ;;
     *) return 1 ;;
   esac
+}
+
+ai_tool_mise_unuse_specs() {
+  ai_tool_mise_names "$1"
 }
 
 ai_tool_binary() {
@@ -121,6 +138,134 @@ ai_tool_data_paths() {
   esac
 }
 
+_MISE_INVENTORY_LOADED=0
+declare -gA _MISE_GLOBAL_INSTALLED=()
+declare -gA _MISE_ANY_INSTALLED=()
+declare -gA _MISE_CONFIGURED=()
+
+mise_inventory_reset() {
+  _MISE_INVENTORY_LOADED=0
+  _MISE_GLOBAL_INSTALLED=()
+  _MISE_ANY_INSTALLED=()
+  _MISE_CONFIGURED=()
+}
+
+non_shim_binary_path() {
+  local bin="${1:-}" path
+  [[ -n $bin ]] || return 1
+  while IFS= read -r path; do
+    [[ -n $path ]] || continue
+    case "$path" in
+      */mise/shims/*) continue ;;
+    esac
+    printf '%s' "$path"
+    return 0
+  done < <(type -aP "$bin" 2>/dev/null || true)
+  return 1
+}
+
+mise_inventory_load() {
+  local force=0
+  if [[ ${1:-} == "--force" ]]; then
+    force=1
+  fi
+  if (( _MISE_INVENTORY_LOADED == 1 && force == 0 )); then
+    return 0
+  fi
+
+  mise_inventory_reset
+
+  local cfg="${MISE_GLOBAL_CONFIG_FILE:-$HOME/.config/mise/config.toml}"
+  local key
+  if [[ -r $cfg ]]; then
+    while IFS= read -r key; do
+      [[ -n $key ]] && _MISE_CONFIGURED[$key]=1
+    done < <(awk -v sq="'" '
+      /^\[tools\]/ { p=1; next }
+      /^\[/ { p=0 }
+      p {
+        line = $0
+        sub(/^[[:space:]]+/, "", line)
+        if (line ~ /^#/ || line == "") next
+        eq = index(line, "=")
+        if (eq == 0) next
+        key = substr(line, 1, eq - 1)
+        sub(/[[:space:]]+$/, "", key)
+        if ((key ~ /^".*"$/) || (key ~ ("^" sq ".*" sq "$"))) {
+          key = substr(key, 2, length(key) - 2)
+        }
+        if (key != "") print key
+      }
+    ' "$cfg")
+  fi
+
+  local mise_bin="" tool ver rest
+  mise_bin="$(find_mise)"
+  if [[ -n $mise_bin && -x $mise_bin ]]; then
+    while read -r tool ver rest; do
+      [[ -n $tool && -n $ver ]] || continue
+      if [[ $ver == *"(missing)"* || $ver == *"(lazy)"* || $rest == *"(missing)"* || $rest == *"(lazy)"* ]]; then
+        continue
+      fi
+      _MISE_GLOBAL_INSTALLED[$tool]="$ver"
+    done < <("$mise_bin" -C "$HOME" ls --global --installed --no-header </dev/null 2>/dev/null || true)
+
+    while read -r tool ver rest; do
+      [[ -n $tool && -n $ver ]] || continue
+      if [[ $ver == *"(missing)"* || $ver == *"(lazy)"* || $rest == *"(missing)"* || $rest == *"(lazy)"* ]]; then
+        continue
+      fi
+      _MISE_ANY_INSTALLED[$tool]="$ver"
+    done < <("$mise_bin" -C "$HOME" ls --installed --no-header </dev/null 2>/dev/null || true)
+  fi
+
+  _MISE_INVENTORY_LOADED=1
+}
+
+mise_tool_global_version() {
+  mise_inventory_load
+  local name
+  for name in "$@"; do
+    if [[ -n ${_MISE_GLOBAL_INSTALLED[$name]:-} ]]; then
+      printf '%s' "${_MISE_GLOBAL_INSTALLED[$name]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+mise_tool_any_version() {
+  mise_inventory_load
+  local name
+  for name in "$@"; do
+    if [[ -n ${_MISE_ANY_INSTALLED[$name]:-} ]]; then
+      printf '%s' "${_MISE_ANY_INSTALLED[$name]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+mise_matching_specs_for_tool() {
+  local id
+  id="$(canonical_ai_tool "$1")" || return 1
+  mise_inventory_load
+
+  local found=0 name
+  while IFS= read -r name; do
+    [[ -n $name ]] || continue
+    if [[ -n ${_MISE_CONFIGURED[$name]:-} || -n ${_MISE_GLOBAL_INSTALLED[$name]:-} || -n ${_MISE_ANY_INSTALLED[$name]:-} ]]; then
+      printf '%s\n' "$name"
+      found=1
+    fi
+  done < <(ai_tool_mise_names "$id")
+
+  if (( found == 0 )); then
+    ai_tool_mise_spec "$id"
+    printf '\n'
+  fi
+}
+
 mise_config_has_tool() {
   local tool="$1"
   local cfg="${MISE_GLOBAL_CONFIG_FILE:-$HOME/.config/mise/config.toml}"
@@ -148,15 +293,47 @@ mise_config_has_tool() {
     ' "$cfg"; then
       return 0
     fi
-  done < <(ai_tool_mise_unuse_specs "$tool")
+  done < <(ai_tool_mise_names "$tool")
   return 1
 }
 
-ai_tool_installed() {
-  local id bin
+ai_tool_install_state() {
+  local id bin ver="" ext="" name
   id="$(canonical_ai_tool "$1")" || return 1
+  mise_inventory_load
+
+  local -a names=()
+  mapfile -t names < <(ai_tool_mise_names "$id")
+
+  if ver="$(mise_tool_global_version "${names[@]}")"; then
+    printf 'mise:%s' "$ver"
+    return 0
+  fi
+  if ver="$(mise_tool_any_version "${names[@]}")"; then
+    printf 'mise-unused:%s' "$ver"
+    return 0
+  fi
   bin="$(ai_tool_binary "$id")"
-  command -v "$bin" >/dev/null 2>&1 || mise_config_has_tool "$id"
+  if ext="$(non_shim_binary_path "$bin")"; then
+    printf 'external:%s' "$ext"
+    return 0
+  fi
+  for name in "${names[@]}"; do
+    if [[ -n ${_MISE_CONFIGURED[$name]:-} ]]; then
+      printf 'missing'
+      return 0
+    fi
+  done
+  printf 'none'
+}
+
+ai_tool_installed() {
+  local state
+  state="$(ai_tool_install_state "$1")" || return 1
+  case "$state" in
+    mise:*|mise-unused:*|external:*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 default_ai_tools_csv() {
@@ -354,19 +531,19 @@ collect_existing_ai_tool_paths() {
 
 collect_orphan_ai_paths() {
   load_devbox_config
+  mise_inventory_load
   local -a enabled=()
   local -A active=()
   mapfile -t enabled < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
 
-  local tool bin path
+  local tool path
   for tool in "${enabled[@]}"; do
     [[ -n $tool ]] && active[$tool]=1
   done
 
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     [[ -n ${active[$tool]:-} ]] && continue
-    bin="$(ai_tool_binary "$tool")"
-    if command -v "$bin" >/dev/null 2>&1; then
+    if ai_tool_installed "$tool"; then
       continue
     fi
     while IFS= read -r path; do
@@ -399,20 +576,36 @@ mise_remove_tools() {
 
   "$mise_bin" unuse --global --yes "$@" || return $?
 
-  local installs_dir="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs"
-  if [[ -d $installs_dir ]]; then
-    local spec short needs_prune=0
-    for spec in "$@"; do
-      short="${spec##*/}"
-      if [[ -d $installs_dir/$spec || -d $installs_dir/$short ]]; then
-        needs_prune=1
-        break
-      fi
-    done
-    if (( needs_prune == 1 )); then
-      "$mise_bin" prune --yes "$@" 2>/dev/null || true
+  local -A installed_after=()
+  local -A seen_rem=()
+  local -a remaining=()
+  local tool ver rest spec short
+  while read -r tool ver rest; do
+    [[ -n $tool && -n $ver ]] || continue
+    if [[ $ver == *"(missing)"* || $ver == *"(lazy)"* || $rest == *"(missing)"* || $rest == *"(lazy)"* ]]; then
+      continue
     fi
+    installed_after[$tool]=1
+  done < <("$mise_bin" -C "$HOME" ls --installed --no-header </dev/null 2>/dev/null || true)
+
+  local installs_dir="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs"
+  for spec in "$@"; do
+    short="${spec##*/}"
+    if [[ -n ${installed_after[$spec]:-} ]] || { [[ -d $installs_dir ]] && [[ -d $installs_dir/$spec || -d $installs_dir/$short ]]; }; then
+      if [[ -z ${seen_rem[$spec]:-} ]]; then
+        seen_rem[$spec]=1
+        remaining+=("$spec")
+      fi
+    fi
+  done
+
+  if (( ${#remaining[@]} > 0 )); then
+    "$mise_bin" uninstall --all --yes "${remaining[@]}" 2>/dev/null ||
+      "$mise_bin" prune --yes "${remaining[@]}" 2>/dev/null || true
   fi
+
+  "$mise_bin" reshim 2>/dev/null || true
+  mise_inventory_reset
 }
 
 purge_ai_tool_paths() {

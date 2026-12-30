@@ -328,6 +328,49 @@ STUB
   : >"$DEVBOX_SYS_ROOT/etc/docker/other.conf"
   ! safe_rm_system_path "$DEVBOX_SYS_ROOT/etc/docker/other.conf" 2>/dev/null
   [[ -e $DEVBOX_SYS_ROOT/etc/docker/other.conf ]]
+
+  # mise-aware AI tool detection: stale shims, aliases, mise-unused, and external binaries.
+  (
+    mwork="$(mktemp -d)"
+    trap 'rm -rf "$mwork"' EXIT
+    HOME="$mwork/home"
+    mkdir -p "$HOME/.config/mise" "$HOME/.local/share/mise/shims" "$mwork/bin" "$mwork/ext" "$mwork/sysbin"
+    for util in bash awk rm; do
+      ln -snf "$(command -v "$util")" "$mwork/sysbin/$util"
+    done
+    printf '[tools]\nclaude-code = "latest"\nagy = "latest"\n' >"$HOME/.config/mise/config.toml"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$HOME/.local/share/mise/shims/claude"
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$mwork/ext/opencode"
+    cat >"$mwork/bin/mise" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *" ls --global --installed --no-header")
+    printf 'agy    1.6.6    ~/.config/mise/config.toml  latest\n'
+    ;;
+  *" ls --installed --no-header")
+    printf 'agy    1.6.6    ~/.config/mise/config.toml  latest\n'
+    printf 'codex  0.180.0\n'
+    ;;
+esac
+STUB
+    chmod +x "$HOME/.local/share/mise/shims/claude" "$mwork/ext/opencode" "$mwork/bin/mise"
+    export HOME MISE_GLOBAL_CONFIG_FILE="$HOME/.config/mise/config.toml"
+    export PATH="$HOME/.local/share/mise/shims:$mwork/ext:$mwork/sysbin"
+    find_mise() { printf '%s/bin/mise' "$mwork"; }
+
+    mise_inventory_reset
+    [[ $(ai_tool_install_state claude-code) == "missing" ]]
+    ! ai_tool_installed claude-code
+    [[ $(ai_tool_install_state antigravity-cli) == "mise:1.6.6" ]]
+    ai_tool_installed antigravity-cli
+    [[ $(mise_matching_specs_for_tool antigravity-cli) == "agy" ]]
+    [[ $(ai_tool_install_state codex) == "mise-unused:0.180.0" ]]
+    ai_tool_installed codex
+    [[ $(ai_tool_install_state opencode) == "external:$mwork/ext/opencode" ]]
+    ai_tool_installed opencode
+    [[ $(ai_tool_install_state pi) == "none" ]]
+    ! ai_tool_installed pi
+  )
 )
 
 # OS detection tests (independent of host).
