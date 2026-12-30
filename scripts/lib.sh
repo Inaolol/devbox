@@ -13,6 +13,11 @@ DEVBOX_TEMP_DIRS=()
 APT_UPDATED=0
 APT_REPOS_DIRTY=0
 DEVBOX_CONFIG_FILE="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
+DEVBOX_INSTALL_LOG_MAX_BYTES=5242880
+
+has_tty() {
+  ( : </dev/tty ) 2>/dev/null
+}
 
 register_temp_dir() {
   DEVBOX_TEMP_DIRS+=("$1")
@@ -126,6 +131,14 @@ install_start_log() {
   [[ -n $log_file ]] || return 0
   if [[ $log_file == */* && -n ${log_file%/*} ]]; then
     mkdir -p "${log_file%/*}"
+  fi
+  if [[ -f $log_file ]]; then
+    local log_size
+    log_size="$(stat -c %s "$log_file" 2>/dev/null || printf '0')"
+    if [[ $log_size =~ ^[0-9]+$ ]] && (( log_size > DEVBOX_INSTALL_LOG_MAX_BYTES )); then
+      mv -f "$log_file" "${log_file}.1"
+      chmod 600 "${log_file}.1"
+    fi
   fi
   ( umask 077; : >>"$log_file" )
   chmod 600 "$log_file"

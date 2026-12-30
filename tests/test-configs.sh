@@ -102,40 +102,43 @@ grep -q 'tmux_export_cached' "$ROOT/configs/nvim/config/remote_clipboard.lua"
     exit 1
   fi
 
-  # install_configs preserves git identity and mise [tools], and wires ~/.bashrc to startup.sh.
+  # install_configs preserves git identity, [tools] and [tools.*] even when upstream has empty [tools].
   HOME="$work/home2"
   mkdir -p "$HOME/.config/mise"
   git config --file "$HOME/.gitconfig" user.name "Ada Lovelace"
   git config --file "$HOME/.gitconfig" user.email "ada@example.test"
-  printf '[settings]\nexperimental = true\n\n[tools]\nnode = "22"\n' >"$HOME/.config/mise/config.toml"
+  printf '[settings]\nexperimental = true\n\n[tools]\nnode = "22"\n\n[tools.python]\nversion = "3.12"\n' >"$HOME/.config/mise/config.toml"
   fetch_pinned_repos() {
     local d="$1"
     mkdir -p "$d/omadots/config/shell" "$d/omadots/config/tmux" "$d/omadots/config/mise" "$d/lazyvim/.git"
     printf 'inputrc\n' >"$d/omadots/config/shell/inputrc"
     printf 'tmux\n' >"$d/omadots/config/tmux/tmux.conf"
-    printf '[settings]\nyes = true\n' >"$d/omadots/config/mise/config.toml"
+    printf '[settings]\nyes = true\n\n[tools]\n' >"$d/omadots/config/mise/config.toml"
   }
   install_configs >/dev/null
   [[ $(git config --file "$HOME/.gitconfig" --get user.name) == "Ada Lovelace" ]]
   [[ $(git config --file "$HOME/.gitconfig" --get user.email) == "ada@example.test" ]]
   [[ $(git config --file "$HOME/.gitconfig" --get core.pager) == "delta" ]]
-  grep -q '^\[tools\]' "$HOME/.config/mise/config.toml"
-  grep -q '^node = "22"' "$HOME/.config/mise/config.toml"
+  (( $(grep -c '^\[tools\]$' "$HOME/.config/mise/config.toml") == 1 ))
+  grep -q '^node = "22"$' "$HOME/.config/mise/config.toml"
+  grep -q '^\[tools\.python\]$' "$HOME/.config/mise/config.toml"
+  grep -q '^version = "3.12"$' "$HOME/.config/mise/config.toml"
   grep -qF 'source "$HOME/.config/devbox/startup.sh"' "$HOME/.bashrc"
   test -f "$HOME/.config/devbox/startup.sh"
   test -f "$HOME/.config/nvim/lua/config/remote_clipboard.lua"
 )
 
-# devbox-server: aliases, n(), LANG default, and double-source PATH deduplication.
+# devbox-server: aliases, n(), LANG default, optional guards, and double-source PATH deduplication.
 ! grep -q '^alias v=' "$ROOT/configs/shell/devbox-server"
 (
   work="$(mktemp -d)"
   trap 'rm -rf "$work"' EXIT
   HOME="$work/home"
   mkdir -p "$work/bin" "$HOME/.local/bin"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/eza"
-  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/zoxide"
-  chmod +x "$work/bin/eza" "$work/bin/zoxide"
+  for cmd in eza zoxide lazydocker herdr docker agy opencode codex; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/$cmd"
+    chmod +x "$work/bin/$cmd"
+  done
   PATH="$work/bin:/usr/bin:/bin" HOME="$HOME" bash -c '
     shopt -s expand_aliases
     unset LANG
@@ -158,6 +161,23 @@ grep -q 'tmux_export_cached' "$ROOT/configs/nvim/config/remote_clipboard.lua"
     count="$(printf "%s\n" "${PATH//:/$'\''\n'\''}" | grep -cFx "$HOME/.local/bin")"
     (( count == 1 ))
   ' _ "$ROOT/configs/shell/devbox-server"
+
+  # Without optional binaries on PATH, sourcing succeeds even under set -e and defines no broken aliases.
+  mkdir -p "$work/empty-bin"
+  HOME="$HOME" bash -c '
+    set -e
+    shopt -s expand_aliases
+    PATH="$2"
+    source "$1"
+    for a in d lzd h dc agy c cy; do
+      if alias "$a" >/dev/null 2>&1; then
+        echo "unexpected alias: $a" >&2
+        exit 1
+      fi
+    done
+    alias cls >/dev/null
+    alias mup >/dev/null
+  ' _ "$ROOT/configs/shell/devbox-server" "$work/empty-bin"
 )
 
 # devbox-startup pty checks: DEVBOX_NO_TMUX allows herdr; DEVBOX_NO_HERDR, DEVBOX_NO_MULTIPLEXER, HERDR_PANE_ID block.

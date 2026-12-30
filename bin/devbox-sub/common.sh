@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+has_tty() {
+  ( : </dev/tty ) 2>/dev/null
+}
+
 confirm_action() {
-  if command -v gum >/dev/null 2>&1; then
+  if [[ -t 0 && -t 1 ]] && command -v gum >/dev/null 2>&1; then
     gum confirm "$1"
   else
-    local answer
+    local answer=""
     printf '%s [y/N] ' "$1"
-    IFS= read -r answer
+    IFS= read -r answer || return 1
     [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
   fi
 }

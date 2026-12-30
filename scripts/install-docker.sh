@@ -11,12 +11,16 @@ setup_docker_apt_repo() {
   setup_apt_repos "${specs[@]}"
 }
 
+DOCKER_DAEMON_CONFIG_CHANGED=0
+
 configure_docker_daemon() {
+  DOCKER_DAEMON_CONFIG_CHANGED=0
   local daemon_json="/etc/docker/daemon.json"
   [[ -e $daemon_json ]] && return 0
 
   if (( ${DRY_RUN:-0} == 1 )); then
     echo "+ write $daemon_json (log rotation: 10m x 5)"
+    DOCKER_DAEMON_CONFIG_CHANGED=1
     return 0
   fi
 
@@ -34,6 +38,7 @@ configure_docker_daemon() {
 EOF
   [[ -d /etc/docker ]] || run_step "Creating Docker config directory" sudo install -d -m 0755 /etc/docker
   run_step "Configuring Docker log rotation" sudo install -o root -g root -m 0644 "$tmp" "$daemon_json"
+  DOCKER_DAEMON_CONFIG_CHANGED=1
   rm -f "$tmp"
 }
 
@@ -44,9 +49,14 @@ install_docker() {
     setup_docker_apt_repo
   fi
 
-  install_apt_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  # Write daemon.json before apt installs docker-ce so dockerd starts with log rotation active.
   configure_docker_daemon
-  if (( ${DRY_RUN:-0} == 1 )) || ! { systemctl is-enabled --quiet docker 2>/dev/null && systemctl is-active --quiet docker 2>/dev/null; }; then
+  install_apt_packages docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  if (( ${DRY_RUN:-0} == 0 )) && systemctl is-enabled --quiet docker 2>/dev/null && systemctl is-active --quiet docker 2>/dev/null; then
+    if (( DOCKER_DAEMON_CONFIG_CHANGED == 1 )); then
+      run_step "Reloading Docker daemon configuration" sudo systemctl restart docker
+    fi
+  else
     run_step "Enabling Docker service" sudo systemctl enable --now docker
   fi
   local current_user="${USER:-$(id -un)}"

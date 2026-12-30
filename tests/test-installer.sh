@@ -130,6 +130,18 @@ STUB
   grep -q 'mise/shims' <<<"$pam_warn"
   printf 'PATH DEFAULT=/usr/bin:@{HOME}/.local/share/mise/shims\n' >"$work/pam_env.conf"
   [[ -z $(configure_ssh_command_path 2>&1) ]]
+
+  # install_base skips enabling ssh.service when ssh.socket is active and enabled (Ubuntu 24.04).
+  : >"$work/ssh.calls"
+  systemctl() {
+    case "$*" in
+      "is-enabled --quiet ssh.socket"|"is-active --quiet ssh.socket") return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  run_step() { printf '%s\n' "$*" >>"$work/ssh.calls"; }
+  install_base >/dev/null 2>&1
+  ! grep -q 'systemctl enable --now ssh' "$work/ssh.calls"
 )
 
 # install-docker.sh: conflict scan, log rotation, and DOCKER-USER warning.
@@ -170,6 +182,26 @@ STUB
   id() { printf 'docker\n'; }
   docker_out="$(install_docker 2>&1)"
   grep -q 'DOCKER-USER' <<<"$docker_out"
+
+  # install_docker writes daemon.json before apt install and restarts active Docker when newly created.
+  (
+    : >"$work/docker.order"
+    sudo() {
+      printf 'sudo:%s\n' "$*" >>"$work/docker.order"
+      if [[ $1 == "install" && ${*: -1} == "$work/daemon.json" ]]; then
+        : >"$work/daemon.json"
+      fi
+    }
+    install_apt_packages() { printf 'apt:%s\n' "$*" >>"$work/docker.order"; }
+    systemctl() { return 0; }
+    id() { printf 'docker\n'; }
+    rm -f "$work/daemon.json"
+    DRY_RUN=0 install_docker >/dev/null 2>&1
+    daemon_line="$(grep -n "daemon.json" "$work/docker.order" | head -n 1 | cut -d: -f1)"
+    apt_line="$(grep -n "^apt:" "$work/docker.order" | head -n 1 | cut -d: -f1)"
+    (( daemon_line < apt_line ))
+    grep -qx 'sudo:systemctl restart docker' "$work/docker.order"
+  )
 
   # install_docker handles unset USER safely under set -u.
   (
@@ -242,6 +274,14 @@ STUB
   DEVBOX_UPDATE=1 install_terminal >/dev/null
   grep -q '^use --global --yes neovim herdr' "$MISE_CALLS"
   ! grep -q '^upgrade ' "$MISE_CALLS"
+
+  # install_terminal repairs a dangling ~/.local/bin/fd symlink.
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/fdfind"
+  chmod +x "$work/bin/fdfind"
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$work/does-not-exist" "$HOME/.local/bin/fd"
+  PATH="$work/bin:$PATH" DEVBOX_UPDATE=0 install_terminal >/dev/null
+  [[ -e $HOME/.local/bin/fd && $(readlink "$HOME/.local/bin/fd") == "$work/bin/fdfind" ]]
 
   : >"$MISE_CALLS"
   DEVBOX_UPDATE=0 install_ai >/dev/null 2>&1

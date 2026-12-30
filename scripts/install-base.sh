@@ -51,11 +51,17 @@ EOF
   rm -f "$tmp"
 }
 
+ssh_service_active() {
+  { systemctl is-enabled --quiet ssh 2>/dev/null && systemctl is-active --quiet ssh 2>/dev/null; } ||
+    { systemctl is-enabled --quiet ssh.socket 2>/dev/null && systemctl is-active --quiet ssh.socket 2>/dev/null; } ||
+    { systemctl is-enabled --quiet sshd 2>/dev/null && systemctl is-active --quiet sshd 2>/dev/null; }
+}
+
 install_base() {
   log "Installing base packages"
   install_apt_packages ca-certificates curl git gnupg unzip xz-utils rsync build-essential jq openssh-server
   run mkdir -p "$HOME/projects"
-  if (( ${DRY_RUN:-0} == 1 )) || ! { systemctl is-enabled --quiet ssh 2>/dev/null && systemctl is-active --quiet ssh 2>/dev/null; }; then
+  if (( ${DRY_RUN:-0} == 1 )) || ! ssh_service_active; then
     run_step "Enabling OpenSSH service" sudo systemctl enable --now ssh
   fi
   configure_ssh_keepalive

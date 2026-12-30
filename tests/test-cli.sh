@@ -121,14 +121,27 @@ STUB
   export HOME INSTALL_CALLS="$work/install.calls" SUDO_CALLS="$work/sudo.calls" MISE_CALLS="$work/mise.calls" \
     BOOTSTRAP_DEVBOX_DIR="$work/bootstrap.dir"
 
-  # devbox update preserves custom DEVBOX_PATH (and honors explicit DEVBOX_DIR).
+  # devbox update preserves custom DEVBOX_PATH, honors DEVBOX_DIR, supports --help/--yes/--dry-run.
   (
     unset DEVBOX_DIR
-    PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update
+    printf 'y\n' | PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update >/dev/null
   )
   [[ $(cat "$BOOTSTRAP_DEVBOX_DIR") == "$devbox_root" ]]
-  DEVBOX_DIR="$work/explicit-dir" PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update
+  DEVBOX_DIR="$work/explicit-dir" PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update --yes >/dev/null
   [[ $(cat "$BOOTSTRAP_DEVBOX_DIR") == "$work/explicit-dir" ]]
+  "$devbox_root/bin/devbox" update --help | grep -q -- '--dry-run'
+  "$devbox_root/bin/devbox" install --help | grep -q 'devbox install'
+  "$devbox_root/bin/devbox" remove --help | grep -q 'devbox remove'
+  : >"$INSTALL_CALLS"
+  rm -f "$BOOTSTRAP_DEVBOX_DIR"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update --dry-run >/dev/null
+  grep -qx -- '--dry-run' "$INSTALL_CALLS"
+  [[ ! -e $BOOTSTRAP_DEVBOX_DIR ]]
+  : >"$INSTALL_CALLS"
+
+  # confirm_action works with piped stdin even when gum is on PATH.
+  PATH="$work/bin:$PATH" bash -c 'source "$1"; confirm_action "Proceed?"' _ "$devbox_root/bin/devbox-sub/common.sh" <<<'y' >/dev/null
+  ! PATH="$work/bin:$PATH" bash -c 'source "$1"; confirm_action "Proceed?"' _ "$devbox_root/bin/devbox-sub/common.sh" </dev/null >/dev/null
 
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install tailscale
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai
@@ -217,6 +230,19 @@ STUB
   grep -q './install.sh --only base' <<<"$pam_out"
   ! grep -q 'devbox install configs' <<<"$pam_out"
   printf 'PATH DEFAULT=/usr/bin:@{HOME}/.local/share/mise/shims\n' >"$work/pam_env.conf"
+
+  # devbox doctor treats socket-activated ssh.socket as healthy.
+  cat >"$work/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "is-active --quiet ssh.socket"|"is-active --quiet docker") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$work/bin/systemctl"
+  sock_out="$("$ROOT/bin/devbox" doctor)"
+  grep -q 'SSH service: active' <<<"$sock_out"
+  grep -q 'Summary: 0 errors, 0 warnings' <<<"$sock_out"
 
   rm -f "$HOME/.config/devbox/startup.sh"
   set +e

@@ -141,4 +141,24 @@ grep -q 'colorscheme.lua' "$ROOT/migrations/20260805-install-editor-configs.sh"
   test -f "$HOME/.config/devbox/startup.sh"
   (( $(grep -c '\.config/devbox/startup\.sh' "$HOME/.bashrc") == 1 ))
   [[ ! -e $HOME/.config/devbox/startup ]]
+
+  # Migration 20261230-guard-optional-aliases guards exact DevBox aliases and preserves custom ones.
+  HOME="$work/alias-guard"
+  mkdir -p "$HOME/.config/shell"
+  cat >"$HOME/.config/shell/devbox-server" <<'EOF'
+alias d='lazydocker'
+alias lzd='lazydocker'
+alias h='herdr'
+alias dc='docker compose'
+alias agy='agy --dangerously-skip-permissions'
+alias c='opencode --auto'
+alias cy='codex --approve-for-me'
+alias c='my-custom-opencode'
+EOF
+  bash "$ROOT/migrations/20261230-guard-optional-aliases.sh"
+  bash "$ROOT/migrations/20261230-guard-optional-aliases.sh"
+  (( $(grep -c "if command -v opencode >/dev/null 2>&1; then alias c='opencode --auto'; fi" "$HOME/.config/shell/devbox-server") == 1 ))
+  grep -qx "alias c='my-custom-opencode'" "$HOME/.config/shell/devbox-server"
+  grep -qx "if command -v agy >/dev/null 2>&1; then alias agy='agy --dangerously-skip-permissions'; fi" "$HOME/.config/shell/devbox-server"
+  grep -qx "if command -v codex >/dev/null 2>&1; then alias cy='codex --approve-for-me'; fi" "$HOME/.config/shell/devbox-server"
 )

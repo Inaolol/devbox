@@ -36,9 +36,13 @@ need_arg() {
   (( $1 >= 2 )) || die "option $2 requires a value"
 }
 
+has_tty() {
+  ( : </dev/tty ) 2>/dev/null
+}
+
 prompt() {
   local message="$1" value
-  [[ -r /dev/tty ]] || die "interactive input requires a terminal"
+  has_tty || die "interactive input requires a terminal"
   printf '%s' "$message" >/dev/tty
   IFS= read -r value </dev/tty
   printf '%s' "$value"
@@ -46,7 +50,7 @@ prompt() {
 
 confirm() {
   local answer
-  [[ -r /dev/tty ]] || return 1
+  has_tty || return 1
   printf '%s [y/N] ' "$1" >/dev/tty
   IFS= read -r answer </dev/tty
   [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
@@ -91,7 +95,7 @@ setup_github() {
   if (( with_token )); then
     gh auth login --hostname github.com --git-protocol https --with-token
   else
-    [[ -t 0 || -r /dev/tty ]] || die "run this command from a terminal, or pipe a token to: devbox-setup github --with-token"
+    { [[ -t 0 ]] || has_tty; } || die "run this command from a terminal, or pipe a token to: devbox-setup github --with-token"
     gh auth login --hostname github.com --git-protocol https --web </dev/null
   fi
   gh auth setup-git
@@ -189,7 +193,13 @@ disable_password_ssh() {
       die "OpenSSH rejected the configuration; the previous configuration was restored"
     fi
   )
-  sudo systemctl reload ssh
+  if systemctl is-active --quiet ssh 2>/dev/null; then
+    sudo systemctl reload ssh
+  elif systemctl is-active --quiet sshd 2>/dev/null; then
+    sudo systemctl reload sshd
+  else
+    sudo systemctl reload-or-restart ssh 2>/dev/null || sudo systemctl reload-or-restart sshd
+  fi
   echo "✓ Password and keyboard-interactive SSH authentication disabled"
 }
 
@@ -322,7 +332,7 @@ setup_startup() {
   if [[ -z $mode ]]; then
     local current
     current="$(current_startup_mode)"
-    if command -v gum >/dev/null 2>&1 && [[ -t 0 || -r /dev/tty ]]; then
+    if command -v gum >/dev/null 2>&1 && { [[ -t 0 ]] || has_tty; }; then
       local choice
       choice="$(gum choose "Off (plain shell)" "Herdr" "tmux" "<< Cancel" \
         --height 6 --header "Auto-attach on SSH/login (current: $current)")" || return 0
@@ -371,10 +381,12 @@ interactive_setup() {
   elif confirm "Configure Git identity?"; then
     setup_git
   fi
-  if command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1; then
-    echo "✓ GitHub is already authenticated"
-  elif confirm "Authenticate with GitHub?"; then
-    setup_github
+  if command -v gh >/dev/null 2>&1; then
+    if gh auth status --hostname github.com >/dev/null 2>&1; then
+      echo "✓ GitHub is already authenticated"
+    elif confirm "Authenticate with GitHub?"; then
+      setup_github
+    fi
   fi
   local ts_installed=0 ts_connected=0
   if command -v tailscale >/dev/null 2>&1; then

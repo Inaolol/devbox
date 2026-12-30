@@ -4,7 +4,18 @@ set -Eeuo pipefail
 # shellcheck source=bin/devbox-sub/common.sh
 source "$DEVBOX_PATH/bin/devbox-sub/common.sh"
 
+usage() {
+  cat <<'USAGE'
+Usage: devbox install [component]
+
+Components: tailscale, ai, configs, all
+USAGE
+}
+
 app="${1:-}"
+case "$app" in
+  -h|--help|help) usage; exit 0 ;;
+esac
 
 if [[ -z $app ]]; then
   require_gum

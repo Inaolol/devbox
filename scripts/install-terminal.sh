@@ -58,12 +58,12 @@ install_terminal() {
     less vim kitty-terminfo gh gum mise
 
   mkdir -p "$HOME/.local/bin"
-  # -L guards against a stale symlink left behind by a failed earlier run.
-  if [[ ! -e $HOME/.local/bin/fd && ! -L $HOME/.local/bin/fd ]] && command -v fdfind >/dev/null 2>&1; then
-    run ln -s "$(command -v fdfind)" "$HOME/.local/bin/fd"
+  # Checking -e alone catches both missing paths and dangling symlinks.
+  if [[ ! -e $HOME/.local/bin/fd ]] && command -v fdfind >/dev/null 2>&1; then
+    run ln -snf "$(command -v fdfind)" "$HOME/.local/bin/fd"
   fi
-  if [[ ! -e $HOME/.local/bin/bat && ! -L $HOME/.local/bin/bat ]] && command -v batcat >/dev/null 2>&1; then
-    run ln -s "$(command -v batcat)" "$HOME/.local/bin/bat"
+  if [[ ! -e $HOME/.local/bin/bat ]] && command -v batcat >/dev/null 2>&1; then
+    run ln -snf "$(command -v batcat)" "$HOME/.local/bin/bat"
   fi
 
   local mise_bin
