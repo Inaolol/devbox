@@ -170,6 +170,21 @@ STUB
   id() { printf 'docker\n'; }
   docker_out="$(install_docker 2>&1)"
   grep -q 'DOCKER-USER' <<<"$docker_out"
+
+  # install_docker handles unset USER safely under set -u.
+  (
+    unset USER
+    : >"$work/sudo.calls"
+    id() {
+      if [[ $1 == "-un" ]]; then
+        printf 'fallbackuser\n'
+      else
+        printf 'users\n'
+      fi
+    }
+    install_docker >/dev/null 2>&1
+    grep -qx 'usermod -aG docker fallbackuser' "$work/sudo.calls"
+  )
 )
 
 # install-tailscale.sh, install-terminal.sh, install-ai.sh, and install-services.sh.

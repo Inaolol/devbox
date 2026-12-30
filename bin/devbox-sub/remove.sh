@@ -30,18 +30,21 @@ case "$app" in
     confirm_action "Continue removing Tailscale?" || exit 0
     sudo tailscale down 2>/dev/null || true
     sudo systemctl disable tailscaled 2>/dev/null || true
-    sudo apt-get purge -y tailscale
+    ts_status="$(dpkg-query -W -f='${db:Status-Status}' tailscale 2>/dev/null || true)"
+    if [[ -n $ts_status && $ts_status != "not-installed" ]]; then
+      sudo apt-get purge -y tailscale
+    fi
     set_devbox_config_flag WITHOUT_TAILSCALE 1
     echo "Tailscale removed (WITHOUT_TAILSCALE=1 saved to $DEVBOX_CONFIG_FILE)."
     ;;
   ai)
     echo "This removes DevBox AI CLIs (pi, opencode, claude-code, codex, antigravity-cli, hunk) and opts out of AI tools on future updates (node stays installed)."
     confirm_action "Continue removing AI CLI tools?" || exit 0
-    set_devbox_config_flag WITHOUT_AI 1
     mise_bin="$(find_mise)"
     if [[ -n $mise_bin ]]; then
       "$mise_bin" unuse --global pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk
     fi
+    set_devbox_config_flag WITHOUT_AI 1
     echo "AI CLI tools removed (WITHOUT_AI=1 saved to $DEVBOX_CONFIG_FILE)."
     ;;
   *)

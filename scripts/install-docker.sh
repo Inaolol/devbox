@@ -49,8 +49,9 @@ install_docker() {
   if (( ${DRY_RUN:-0} == 1 )) || ! { systemctl is-enabled --quiet docker 2>/dev/null && systemctl is-active --quiet docker 2>/dev/null; }; then
     run_step "Enabling Docker service" sudo systemctl enable --now docker
   fi
-  if ! id -nG "$USER" | grep -qw docker; then
-    run_step "Adding $USER to docker group" sudo usermod -aG docker "$USER"
+  local current_user="${USER:-$(id -un)}"
+  if ! id -nG "$current_user" | grep -qw docker; then
+    run_step "Adding $current_user to docker group" sudo usermod -aG docker "$current_user"
   fi
   warn "Docker-published ports bypass UFW rules. Restrict them with firewall rules in the DOCKER-USER chain."
 }

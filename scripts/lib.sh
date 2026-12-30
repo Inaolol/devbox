@@ -170,13 +170,14 @@ require_sudo() {
   if sudo -n true 2>/dev/null; then
     return 0
   fi
+  local current_user="${USER:-$(id -un)}"
   cat >&2 <<MSG
 
 DevBox needs sudo for system packages. An SSH key only skips the SSH login
 password; sudo still needs this account's password, which you will be asked
 for once now. If this account has no password, sudo can never succeed: set
 one with 'passwd', or (as root) allow passwordless sudo with
-'echo "$USER ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$USER && chmod 440 /etc/sudoers.d/$USER'.
+'echo "$current_user ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/$current_user && chmod 440 /etc/sudoers.d/$current_user'.
 MSG
   sudo -v || {
     echo "Could not authenticate with sudo. Fix sudo access as described above, then rerun." >&2

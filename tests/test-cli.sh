@@ -103,10 +103,32 @@ STUB
   cat >"$work/bin/mise" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$MISE_CALLS"
+(( ${FAKE_MISE_FAIL:-0} == 0 )) || exit 1
+STUB
+  cat >"$work/bin/dpkg-query" <<'STUB'
+#!/usr/bin/env bash
+case "${FAKE_TS_STATUS:-installed}" in
+  missing) exit 1 ;;
+  *) printf '%s' "${FAKE_TS_STATUS:-installed}" ;;
+esac
+STUB
+  cat >"$devbox_root/bootstrap.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${DEVBOX_DIR:-}" >"$BOOTSTRAP_DEVBOX_DIR"
 STUB
   printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/gum"
-  chmod +x "$devbox_root/install.sh" "$work/bin/sudo" "$work/bin/mise" "$work/bin/gum"
-  export HOME INSTALL_CALLS="$work/install.calls" SUDO_CALLS="$work/sudo.calls" MISE_CALLS="$work/mise.calls"
+  chmod +x "$devbox_root/install.sh" "$devbox_root/bootstrap.sh" "$work/bin/sudo" "$work/bin/mise" "$work/bin/dpkg-query" "$work/bin/gum"
+  export HOME INSTALL_CALLS="$work/install.calls" SUDO_CALLS="$work/sudo.calls" MISE_CALLS="$work/mise.calls" \
+    BOOTSTRAP_DEVBOX_DIR="$work/bootstrap.dir"
+
+  # devbox update preserves custom DEVBOX_PATH (and honors explicit DEVBOX_DIR).
+  (
+    unset DEVBOX_DIR
+    PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update
+  )
+  [[ $(cat "$BOOTSTRAP_DEVBOX_DIR") == "$devbox_root" ]]
+  DEVBOX_DIR="$work/explicit-dir" PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" update
+  [[ $(cat "$BOOTSTRAP_DEVBOX_DIR") == "$work/explicit-dir" ]]
 
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install tailscale
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai
@@ -125,10 +147,27 @@ STUB
   set -e
   (( rc_inst == 2 && rc_rem == 2 ))
 
-  printf 'y\n' | PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale >/dev/null
+  printf 'y\n' | FAKE_TS_STATUS=installed PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale >/dev/null
   grep -qx 'apt-get purge -y tailscale' "$SUDO_CALLS"
   grep -qx 'WITHOUT_TAILSCALE=1' "$HOME/.config/devbox/config"
 
+  rm -f "$HOME/.config/devbox/config"
+  : >"$SUDO_CALLS"
+  printf 'y\n' | FAKE_TS_STATUS=missing PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale >/dev/null
+  ! grep -qx 'apt-get purge -y tailscale' "$SUDO_CALLS"
+  grep -qx 'WITHOUT_TAILSCALE=1' "$HOME/.config/devbox/config"
+
+  rm -f "$HOME/.config/devbox/config"
+  : >"$SUDO_CALLS"
+  printf 'y\n' | FAKE_TS_STATUS=not-installed PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale >/dev/null
+  ! grep -qx 'apt-get purge -y tailscale' "$SUDO_CALLS"
+  grep -qx 'WITHOUT_TAILSCALE=1' "$HOME/.config/devbox/config"
+
+  rm -f "$HOME/.config/devbox/config"
+  ! (printf 'y\n' | FAKE_MISE_FAIL=1 PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove ai >/dev/null 2>&1)
+  [[ ! -e $HOME/.config/devbox/config ]]
+
+  : >"$MISE_CALLS"
   printf 'y\n' | PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove ai >/dev/null
   grep -qx 'unuse --global pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
   grep -qx 'WITHOUT_AI=1' "$HOME/.config/devbox/config"
@@ -171,6 +210,13 @@ STUB
   for sec in "System & Services" "Shell & Multiplexer" "Onboarding" "DevBox State" "Summary: 0 errors, 0 warnings"; do
     grep -q "$sec" <<<"$healthy_out"
   done
+
+  printf 'PATH DEFAULT=/usr/bin:/bin\n' >"$work/pam_env.conf"
+  pam_out="$("$ROOT/bin/devbox" doctor)"
+  grep -q 'Summary: 0 errors, 1 warnings' <<<"$pam_out"
+  grep -q './install.sh --only base' <<<"$pam_out"
+  ! grep -q 'devbox install configs' <<<"$pam_out"
+  printf 'PATH DEFAULT=/usr/bin:@{HOME}/.local/share/mise/shims\n' >"$work/pam_env.conf"
 
   rm -f "$HOME/.config/devbox/startup.sh"
   set +e
