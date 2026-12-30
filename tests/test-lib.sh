@@ -74,6 +74,17 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
   source "$ROOT/scripts/lib.sh"
   ! require_sudo 2>/dev/null
 )
+(
+  unset USER
+  sudo() { [[ $1 != "-n" ]]; }
+  id() { printf 'fallbackuser\n'; }
+  export DRY_RUN=0
+  # shellcheck disable=SC1091
+  source "$ROOT/scripts/lib.sh"
+  sudo_msg="$(require_sudo 2>&1)"
+  grep -q 'fallbackuser ALL=(ALL) NOPASSWD:ALL' <<<"$sudo_msg"
+  grep -q '/etc/sudoers.d/fallbackuser' <<<"$sudo_msg"
+)
 
 # ensure_apt_updated runs apt-get update once until APT_REPOS_DIRTY=1.
 (

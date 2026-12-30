@@ -123,7 +123,7 @@ check_system_and_services() {
     ok "PAM PATH: mise/shims configured in $pam_env"
   else
     warn_item "PAM PATH: mise/shims missing in $pam_env"
-    add_hint "devbox install configs  # or ./install.sh --only base"
+    add_hint "./install.sh --only base"
   fi
 }
 
