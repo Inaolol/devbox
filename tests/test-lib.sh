@@ -307,6 +307,27 @@ STUB
   MISE_GLOBAL_CONFIG_FILE="$work/mise/config.toml" mise_config_has_tool opencode
   MISE_GLOBAL_CONFIG_FILE="$work/mise/config.toml" mise_config_has_tool hunk
   ! MISE_GLOBAL_CONFIG_FILE="$work/mise/config.toml" mise_config_has_tool codex
+
+  # safe_rm_user_path refuses dangerous paths and dry-run leaves targets intact.
+  HOME="$work/safe-home"
+  mkdir -p "$HOME/.config/codex" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.cache" "$HOME/.gemini" "$HOME/.ssh"
+  for bad in "" "/" "$HOME" "$HOME/" "$HOME/.config" "$HOME/.local" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.cache" "$HOME/.gemini" "$HOME/.ssh" "$HOME/.config/../escape" "/tmp/outside"; do
+    if safe_rm_user_path "$bad" 2>/dev/null; then
+      echo "safe_rm_user_path must refuse: $bad" >&2
+      exit 1
+    fi
+  done
+  DRY_RUN=1 safe_rm_user_path "$HOME/.config/codex" | grep -q '\[dry-run\] would remove'
+  [[ -d $HOME/.config/codex ]]
+  DRY_RUN=0 safe_rm_user_path "$HOME/.config/codex"
+  [[ ! -e $HOME/.config/codex ]]
+
+  # safe_rm_system_path refuses non-allowlisted paths.
+  DEVBOX_SYS_ROOT="$work/sysroot"
+  mkdir -p "$DEVBOX_SYS_ROOT/etc/docker"
+  : >"$DEVBOX_SYS_ROOT/etc/docker/other.conf"
+  ! safe_rm_system_path "$DEVBOX_SYS_ROOT/etc/docker/other.conf" 2>/dev/null
+  [[ -e $DEVBOX_SYS_ROOT/etc/docker/other.conf ]]
 )
 
 # OS detection tests (independent of host).

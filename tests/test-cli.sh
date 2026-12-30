@@ -47,6 +47,8 @@ STUB
 grep -q 'show_header()' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'exec "\$DEVBOX_PATH/bin/devbox"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q '"Doctor"' "$ROOT/bin/devbox-sub/menu.sh"
+grep -q '"Clean"' "$ROOT/bin/devbox-sub/menu.sh"
+"$ROOT/bin/devbox" help | grep -q 'devbox clean'
 grep -q '"Startup"' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'gum choose' "$ROOT/bin/devbox-sub/menu.sh"
 grep -q 'bootstrap.sh' "$ROOT/bin/devbox-sub/update.sh"
@@ -147,7 +149,7 @@ STUB
 
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install tailscale
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install docker
-  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai </dev/null
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install configs
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install all
   grep -qx -- '--only tailscale' "$INSTALL_CALLS"
@@ -186,9 +188,34 @@ STUB
   set -e
   (( rc_inst == 2 && rc_rem == 2 ))
 
+  # devbox remove tests run with isolated DEVBOX_SYS_ROOT.
+  sysroot="$work/sysroot"
+  mkdir -p "$sysroot/etc/apt/sources.list.d" "$sysroot/usr/share/keyrings" "$sysroot/var/lib/tailscale" \
+    "$sysroot/etc/apt/keyrings" "$sysroot/etc/docker" "$sysroot/var/lib/docker" "$sysroot/var/lib/containerd"
+  export DEVBOX_SYS_ROOT="$sysroot"
+  cat >"$work/bin/sudo" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SUDO_CALLS"
+if [[ $1 == "rm" && $2 == "-rf" && $3 == "--" ]]; then
+  rm -rf -- "${@:4}"
+fi
+STUB
+  chmod +x "$work/bin/sudo"
+
+  : >"$SUDO_CALLS"
   printf 'y\n' | FAKE_TS_STATUS=installed PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale >/dev/null
   grep -qx 'apt-get purge -y tailscale' "$SUDO_CALLS"
   grep -qx 'WITHOUT_TAILSCALE=1' "$HOME/.config/devbox/config"
+
+  # tailscale --purge removes repo, keyring, and state under DEVBOX_SYS_ROOT.
+  : >"$sysroot/etc/apt/sources.list.d/tailscale.list"
+  : >"$sysroot/usr/share/keyrings/tailscale-archive-keyring.gpg"
+  mkdir -p "$sysroot/var/lib/tailscale"
+  : >"$sysroot/var/lib/tailscale/tailscaled.state"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove tailscale --purge --yes >/dev/null
+  [[ ! -e $sysroot/etc/apt/sources.list.d/tailscale.list ]]
+  [[ ! -e $sysroot/usr/share/keyrings/tailscale-archive-keyring.gpg ]]
+  [[ ! -e $sysroot/var/lib/tailscale ]]
 
   rm -f "$HOME/.config/devbox/config"
   : >"$SUDO_CALLS"
@@ -208,8 +235,100 @@ STUB
 
   : >"$MISE_CALLS"
   printf 'y\n' | PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove ai >/dev/null
-  grep -qx 'unuse --global pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
+  grep -qx 'unuse --global --yes opencode claude-code codex antigravity-cli pi aqua:modem-dev/hunk' "$MISE_CALLS"
   grep -qx 'WITHOUT_AI=1' "$HOME/.config/devbox/config"
+
+  # Granular AI removal: non-purge leaves folders, --purge deletes them, last tool flips WITHOUT_AI=1.
+  mkdir -p "$HOME/.config/devbox" "$HOME/.codex" "$HOME/.config/codex" "$HOME/.cache/codex" "$HOME/.config/opencode" "$HOME/.agents"
+  printf 'WITHOUT_AI=0\nWITHOUT_TAILSCALE=0\nWITHOUT_DOCKER=0\nWITHOUT_FONTS=0\nAI_TOOLS=opencode,codex\n' >"$HOME/.config/devbox/config"
+  : >"$MISE_CALLS"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove codex --yes >/dev/null
+  grep -qx 'unuse --global --yes codex' "$MISE_CALLS"
+  grep -qx 'AI_TOOLS=opencode' "$HOME/.config/devbox/config"
+  grep -qx 'WITHOUT_AI=0' "$HOME/.config/devbox/config"
+  [[ -d $HOME/.codex && -d $HOME/.config/opencode && -d $HOME/.agents ]]
+
+  # --dry-run touches nothing.
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove codex --purge --dry-run >/dev/null
+  [[ -d $HOME/.codex && -d $HOME/.config/codex && -d $HOME/.cache/codex ]]
+
+  # --purge deletes codex folders and leaves opencode + ~/.agents intact.
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove codex --purge --yes >/dev/null
+  [[ ! -e $HOME/.codex && ! -e $HOME/.config/codex && ! -e $HOME/.cache/codex ]]
+  [[ -d $HOME/.config/opencode && -d $HOME/.agents ]]
+
+  # Removing the last AI tool flips WITHOUT_AI=1 and removes ~/.agents on --purge.
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove opencode --purge --yes >/dev/null
+  grep -qx 'WITHOUT_AI=1' "$HOME/.config/devbox/config"
+  grep -qx 'AI_TOOLS=' "$HOME/.config/devbox/config"
+  [[ ! -e $HOME/.config/opencode && ! -e $HOME/.agents ]]
+
+  # antigravity-cli --purge removes empty ~/.gemini, preserves non-empty ~/.gemini.
+  mkdir -p "$HOME/.gemini/antigravity-cli"
+  printf 'WITHOUT_AI=0\nAI_TOOLS=antigravity-cli\n' >"$HOME/.config/devbox/config"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove agy --purge --yes >/dev/null
+  [[ ! -e $HOME/.gemini ]]
+
+  mkdir -p "$HOME/.gemini/antigravity-cli"
+  : >"$HOME/.gemini/other.json"
+  printf 'WITHOUT_AI=0\nAI_TOOLS=antigravity-cli\n' >"$HOME/.config/devbox/config"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove antigravity-cli --purge --yes >/dev/null
+  [[ ! -e $HOME/.gemini/antigravity-cli && -f $HOME/.gemini/other.json ]]
+
+  # docker --purge removes docker packages, repo, keyring, daemon.json, and /var/lib/docker under DEVBOX_SYS_ROOT.
+  : >"$sysroot/etc/apt/sources.list.d/docker.list"
+  : >"$sysroot/etc/apt/keyrings/docker.asc"
+  : >"$sysroot/etc/docker/daemon.json"
+  mkdir -p "$sysroot/var/lib/docker/volumes" "$sysroot/var/lib/containerd"
+  : >"$SUDO_CALLS"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove docker --purge --yes >/dev/null
+  grep -q '^apt-get purge -y docker-ce' "$SUDO_CALLS"
+  grep -qx 'WITHOUT_DOCKER=1' "$HOME/.config/devbox/config"
+  [[ ! -e $sysroot/etc/apt/sources.list.d/docker.list && ! -e $sysroot/etc/apt/keyrings/docker.asc ]]
+  [[ ! -e $sysroot/etc/docker/daemon.json && ! -e $sysroot/var/lib/docker && ! -e $sysroot/var/lib/containerd ]]
+
+  # fonts and node removal.
+  mkdir -p "$HOME/.local/share/fonts/JetBrainsMonoNerdFont"
+  : >"$HOME/.local/share/fonts/JetBrainsMonoNerdFont/JetBrains.ttf"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove fonts --yes >/dev/null
+  [[ ! -e $HOME/.local/share/fonts/JetBrainsMonoNerdFont ]]
+  grep -qx 'WITHOUT_FONTS=1' "$HOME/.config/devbox/config"
+
+  : >"$MISE_CALLS"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" remove node --yes >/dev/null
+  grep -qx 'unuse --global --yes node' "$MISE_CALLS"
+
+  # devbox clean --dry-run preserves everything; --all --yes cleans orphans (not enabled), backups, logs, mise, apt.
+  mkdir -p "$HOME/.codex" "$HOME/.config/opencode" "$HOME/.config/tmux" "$HOME/.local/state/devbox"
+  : >"$HOME/.bashrc.backup.20261230120000"
+  : >"$HOME/.config/tmux/tmux.conf.backup.20261230120000"
+  : >"$HOME/.local/state/devbox/install.log"
+  printf 'WITHOUT_AI=0\nWITHOUT_TAILSCALE=0\nWITHOUT_DOCKER=0\nWITHOUT_FONTS=0\nAI_TOOLS=opencode\n' >"$HOME/.config/devbox/config"
+  cat >"$work/bin/apt-get" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+  chmod +x "$work/bin/apt-get"
+  mkdir -p "$work/clean-sysbin"
+  for util in bash dirname cat grep head uname awk sed env find sort du rm mkdir mktemp mv stat chmod cp; do
+    ln -snf "$(command -v "$util")" "$work/clean-sysbin/$util"
+  done
+  dry_clean="$(PATH="$work/bin:$work/clean-sysbin" "$devbox_root/bin/devbox" clean --dry-run)"
+  grep -q 'orphans:  2 leftover AI CLI path' <<<"$dry_clean"
+  grep -q 'backups:  2 DevBox config backup file' <<<"$dry_clean"
+  grep -q 'logs:     1 install log file' <<<"$dry_clean"
+  [[ -d $HOME/.claude && -d $HOME/.codex && -d $HOME/.config/opencode && -f $HOME/.bashrc.backup.20261230120000 && -f $HOME/.local/state/devbox/install.log ]]
+
+  : >"$MISE_CALLS"
+  : >"$SUDO_CALLS"
+  PATH="$work/bin:$work/clean-sysbin" "$devbox_root/bin/devbox" clean --all --yes >/dev/null
+  grep -qx 'prune --yes' "$MISE_CALLS"
+  grep -qx 'cache clear' "$MISE_CALLS"
+  grep -qx 'apt-get autoremove -y' "$SUDO_CALLS"
+  grep -qx 'apt-get clean' "$SUDO_CALLS"
+  [[ ! -e $HOME/.claude && ! -e $HOME/.codex && -d $HOME/.config/opencode ]]
+  [[ ! -e $HOME/.bashrc.backup.20261230120000 && ! -e $HOME/.config/tmux/tmux.conf.backup.20261230120000 ]]
+  [[ ! -e $HOME/.local/state/devbox/install.log ]]
 )
 
 # devbox doctor & devbox status: healthy sandboxed run exits 0; missing referenced startup.sh exits 1.
@@ -294,6 +413,15 @@ STUB
   ai_ok_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
   grep -q 'AI CLIs installed: opencode' <<<"$ai_ok_out"
   grep -q 'Summary: 0 errors, 0 warnings' <<<"$ai_ok_out"
+
+  # devbox doctor warns on orphan AI CLI folders and suggests devbox clean --orphans.
+  mkdir -p "$HOME/.codex"
+  orphan_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
+  grep -q 'Leftover AI CLI folders found (1 paths)' <<<"$orphan_out"
+  grep -q 'devbox clean --orphans' <<<"$orphan_out"
+  rm -rf "$HOME/.codex"
+  clean_doc_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
+  grep -q 'Summary: 0 errors, 0 warnings' <<<"$clean_doc_out"
   rm -f "$HOME/.config/devbox/config" "$work/bin/opencode"
   cat >"$work/bin/systemctl" <<'STUB'
 #!/usr/bin/env bash

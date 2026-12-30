@@ -11,7 +11,7 @@ Updates (`DEVBOX_UPDATE=1`) must never destroy user state:
 
 - Onboarding (Git identity, GitHub auth, Tailscale enrollment, SSH keys) is first-install only and never replayed on update.
 - `refresh_configs` only refreshes `~/.config/tmux/tmux.conf`, `~/.config/starship.toml`, `~/.config/herdr/config.toml`, and `~/.config/devbox/startup.sh` (with timestamped backups and diffs when changed). Everything else stays user-owned.
-- `~/.config/devbox/config` persists `WITHOUT_AI`/`WITHOUT_TAILSCALE` opt-outs across `devbox update`, `devbox remove`, and `devbox install`.
+- `~/.config/devbox/config` persists `WITHOUT_AI`, `WITHOUT_TAILSCALE`, `WITHOUT_DOCKER`, `WITHOUT_FONTS`, and `AI_TOOLS` opt-outs/selections across `devbox update`, `devbox remove`, and `devbox install`.
 - `devbox doctor` (`devbox status`) is read-only and never modifies system or user state.
 - `install_configs` (`--only configs`) preserves Git identity and `~/.config/mise/config.toml` `[tools]`.
 - Keep auth state and secrets outside omadots-managed files (`~/.config/gh/hosts.yml`, `/var/lib/tailscale`, `~/.ssh/`).
