@@ -339,6 +339,13 @@ check_devbox_state() {
     warn_item "Migrations: $pending_count pending (of $total_count)"
     add_hint "devbox update"
   fi
+
+  local -a orphan_ai_paths=()
+  mapfile -t orphan_ai_paths < <(collect_orphan_ai_paths)
+  if (( ${#orphan_ai_paths[@]} > 0 )); then
+    warn_item "Leftover AI CLI folders found (${#orphan_ai_paths[@]} paths): ${orphan_ai_paths[*]}"
+    add_hint "devbox clean --orphans"
+  fi
 }
 
 load_devbox_config

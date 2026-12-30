@@ -238,3 +238,192 @@ resolve_effective_ai_tools() {
   IFS=',' read -r -a parts <<<"$normalized"
   printf '%s\n' "${parts[@]}"
 }
+
+safe_rm_user_path() {
+  local path="${1:-}"
+  local home_root="${HOME:-}"
+  if [[ -z $home_root || $home_root == "/" ]]; then
+    echo "Refusing to delete path: unsafe HOME='$home_root'" >&2
+    return 1
+  fi
+  home_root="${home_root%/}"
+  if [[ -z $path ]]; then
+    echo "Refusing to delete empty path" >&2
+    return 1
+  fi
+  if [[ $path == ".." || $path == ../* || $path == */.. || $path == */../* ]]; then
+    echo "Refusing to delete path containing '..': $path" >&2
+    return 1
+  fi
+
+  local trimmed="${path%/}"
+  if [[ -z $trimmed ]]; then
+    echo "Refusing to delete '/'" >&2
+    return 1
+  fi
+  if [[ $trimmed != "$home_root/"* ]]; then
+    echo "Refusing to delete path outside HOME ($home_root): $path" >&2
+    return 1
+  fi
+
+  local protected
+  for protected in \
+    "$home_root" \
+    "$home_root/.config" \
+    "$home_root/.local" \
+    "$home_root/.local/share" \
+    "$home_root/.local/state" \
+    "$home_root/.cache" \
+    "$home_root/.gemini" \
+    "$home_root/.ssh"; do
+    if [[ $trimmed == "$protected" ]]; then
+      echo "Refusing to delete protected directory: $path" >&2
+      return 1
+    fi
+  done
+
+  if (( ${DRY_RUN:-0} == 1 )); then
+    printf '[dry-run] would remove %s\n' "$trimmed"
+    return 0
+  fi
+  rm -rf -- "$trimmed"
+}
+
+safe_rm_system_path() {
+  local path="${1:-}"
+  local sys_root="${DEVBOX_SYS_ROOT:-}"
+  sys_root="${sys_root%/}"
+
+  local allowed=0 candidate
+  for candidate in \
+    "${sys_root}/etc/apt/sources.list.d/tailscale.list" \
+    "${sys_root}/usr/share/keyrings/tailscale-archive-keyring.gpg" \
+    "${sys_root}/var/lib/tailscale" \
+    "${sys_root}/etc/apt/sources.list.d/docker.list" \
+    "${sys_root}/etc/apt/keyrings/docker.asc" \
+    "${sys_root}/etc/docker/daemon.json" \
+    "${sys_root}/var/lib/docker" \
+    "${sys_root}/var/lib/containerd"; do
+    if [[ $path == "$candidate" ]]; then
+      allowed=1
+      break
+    fi
+  done
+
+  if (( allowed == 0 )); then
+    echo "Refusing to delete non-allowlisted system path: $path" >&2
+    return 1
+  fi
+
+  [[ -e $path || -L $path ]] || return 0
+  if (( ${DRY_RUN:-0} == 1 )); then
+    printf '[dry-run] would remove %s\n' "$path"
+    return 0
+  fi
+  sudo rm -rf -- "$path"
+}
+
+path_human_size() {
+  local path="$1" sz=""
+  sz="$(du -sh "$path" 2>/dev/null | awk '{print $1}')" || sz=""
+  printf '%s' "${sz:-?}"
+}
+
+collect_existing_ai_tool_paths() {
+  local id
+  id="$(canonical_ai_tool "$1")" || return 1
+  local path
+  while IFS= read -r path; do
+    if [[ -n $path && ( -e $path || -L $path ) ]]; then
+      printf '%s\n' "$path"
+    fi
+  done < <(ai_tool_data_paths "$id")
+
+  if [[ $id == "claude-code" ]]; then
+    local -a backups=()
+    shopt -s nullglob
+    backups=("$HOME"/.claude.json.backup.*)
+    shopt -u nullglob
+    for path in "${backups[@]}"; do
+      if [[ -e $path || -L $path ]]; then
+        printf '%s\n' "$path"
+      fi
+    done
+  fi
+}
+
+collect_orphan_ai_paths() {
+  load_devbox_config
+  local -a enabled=()
+  local -A active=()
+  mapfile -t enabled < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
+
+  local tool bin path
+  for tool in "${enabled[@]}"; do
+    [[ -n $tool ]] && active[$tool]=1
+  done
+
+  for tool in "${DEVBOX_AI_TOOLS[@]}"; do
+    [[ -n ${active[$tool]:-} ]] && continue
+    bin="$(ai_tool_binary "$tool")"
+    if command -v "$bin" >/dev/null 2>&1; then
+      continue
+    fi
+    while IFS= read -r path; do
+      [[ -n $path ]] && printf '%s\n' "$path"
+    done < <(collect_existing_ai_tool_paths "$tool")
+  done
+}
+
+collect_devbox_backups() {
+  local pattern='*.backup.[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'
+  {
+    if [[ -d $HOME ]]; then
+      find "$HOME" -maxdepth 1 -name "$pattern" -print 2>/dev/null || true
+    fi
+    if [[ -d $HOME/.config ]]; then
+      find "$HOME/.config" -maxdepth 4 -name "$pattern" -print 2>/dev/null || true
+    fi
+  } | sort -u
+}
+
+mise_remove_tools() {
+  local mise_bin="$1"
+  shift
+  (( $# > 0 )) || return 0
+
+  if (( ${DRY_RUN:-0} == 1 )); then
+    printf '[dry-run] %s unuse --global --yes %s\n' "$mise_bin" "$*"
+    return 0
+  fi
+
+  "$mise_bin" unuse --global --yes "$@" || return $?
+
+  local installs_dir="${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs"
+  if [[ -d $installs_dir ]]; then
+    local spec short needs_prune=0
+    for spec in "$@"; do
+      short="${spec##*/}"
+      if [[ -d $installs_dir/$spec || -d $installs_dir/$short ]]; then
+        needs_prune=1
+        break
+      fi
+    done
+    if (( needs_prune == 1 )); then
+      "$mise_bin" prune --yes "$@" 2>/dev/null || true
+    fi
+  fi
+}
+
+purge_ai_tool_paths() {
+  local id
+  id="$(canonical_ai_tool "$1")" || return 1
+  local path
+  while IFS= read -r path; do
+    [[ -n $path ]] && safe_rm_user_path "$path"
+  done < <(collect_existing_ai_tool_paths "$id")
+
+  if [[ $id == "antigravity-cli" ]] && (( ${DRY_RUN:-0} == 0 )) && [[ -d $HOME/.gemini ]]; then
+    rmdir "$HOME/.gemini" 2>/dev/null || true
+  fi
+}

@@ -24,8 +24,9 @@ Usage:
   devbox doctor           Check installation, services, and onboarding (alias: status)
   devbox setup [args]     Run onboarding (devbox-setup)
   devbox startup [mode]   Toggle SSH/login auto-attach (herdr, tmux, on, off, status)
-  devbox install [app]    Install tailscale, ai, configs, or all
-  devbox remove [app]     Remove tailscale or ai
+  devbox install [app]    Install components or individual AI CLIs
+  devbox remove [app]     Remove components or AI CLIs (add --purge for folders)
+  devbox clean [flags]    Reclaim disk space (mise, orphans, backups, logs, apt)
   devbox update           Fetch the latest DevBox and update everything
   devbox help             Explain what each command does and needs from you
 USAGE
@@ -36,7 +37,7 @@ run_sub() {
   shift
 
   case "$sub" in
-    doctor|status|setup|startup|install|remove|update|help|-h|--help) ;;
+    doctor|status|setup|startup|install|remove|clean|update|help|-h|--help) ;;
     *) echo "devbox: unknown command '$sub'" >&2; usage >&2; exit 2 ;;
   esac
 
@@ -65,8 +66,8 @@ require_gum
 while :; do
   clear
   show_header
-  choice="$(gum choose "Doctor" "Setup" "Startup" "Install" "Remove" "Update" "Help" "Quit" \
-    --height 10 --header "DevBox")" || exit 0
+  choice="$(gum choose "Doctor" "Setup" "Startup" "Install" "Remove" "Clean" "Update" "Help" "Quit" \
+    --height 11 --header "DevBox")" || exit 0
   [[ -n $choice ]] || exit 0
   sub="${choice,,}"
   [[ $sub == "quit" ]] && exit 0

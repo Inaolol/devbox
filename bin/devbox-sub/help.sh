@@ -9,8 +9,9 @@ Run `devbox` to open the interactive menu, or call a command directly:
   devbox doctor           Check installation, services, and onboarding (alias: status)
   devbox setup [args]     Run onboarding (interactive or subcommands)
   devbox startup [mode]   Toggle SSH/login auto-attach (herdr, tmux, on, off, status)
-  devbox install [app]    Install tailscale, ai, configs, or all
-  devbox remove [app]     Remove tailscale or ai
+  devbox install [app]    Install components or individual AI CLIs
+  devbox remove [app]     Remove components or AI CLIs (add --purge for folders)
+  devbox clean [flags]    Reclaim disk space (mise, orphans, backups, logs, apt)
   devbox update           Fetch the latest DevBox and update everything
   devbox help             This page
 
@@ -69,19 +70,36 @@ DevBox state/pending migrations, and suggests next commands.
 ------------------------------------------------------------------
 Install and remove (devbox install / devbox remove)
 
-  tailscale  Mesh VPN / private tailnet (install or remove).
-  ai         AI CLIs via mise: opencode, claude-code, codex,
-             antigravity-cli, pi, and hunk (install or remove).
-  configs    Re-apply DevBox shell, herdr, tmux, and Neovim configs
-             (install only).
-  all        Re-runs every default installer including AI and Tailscale
-             (install only).
+  ai [tool ...|--all]    AI CLIs via mise: opencode, claude-code (claude),
+                         codex, antigravity-cli (agy), pi, and hunk. Passing
+                         specific tool names installs or removes only those.
+  docker                 Docker Engine, Compose, and log rotation.
+  tailscale              Mesh VPN / private tailnet.
+  fonts                  JetBrainsMono Nerd Font (local GUI terminals).
+  node                   Global Node.js via mise (install or remove).
+  configs                Re-apply DevBox shell, herdr, tmux, and Neovim configs
+                         (install only).
+  all                    Re-runs every default installer including Docker,
+                         Tailscale, AI, and fonts (install only).
 
-`devbox remove tailscale` and `devbox remove ai` record persistent
-opt-outs (`WITHOUT_TAILSCALE=1` / `WITHOUT_AI=1`) in
-~/.config/devbox/config so `devbox update` respects your choice until
-you re-enable them with `devbox install tailscale`, `devbox install ai`,
-or `devbox install all`.
+Removals record persistent opt-outs (`WITHOUT_TAILSCALE=1`, `WITHOUT_AI=1`,
+`WITHOUT_DOCKER=1`, `WITHOUT_FONTS=1`, and `AI_TOOLS=...`) in
+~/.config/devbox/config so `devbox update` respects your choices until you
+re-install them with `devbox install ...`.
+
+Pass `--purge` to `devbox remove` to also delete associated configs, caches,
+skills, and state folders (or `--dry-run` to preview first).
+
+------------------------------------------------------------------
+Clean (devbox clean)
+
+Reclaim disk space across unused mise versions/caches, leftover AI CLI folders
+(for tools neither enabled nor on PATH), DevBox timestamped config backups,
+install logs, and APT caches:
+
+  devbox clean --dry-run   Preview every category without deleting anything
+  devbox clean --all       Clean mise, orphans, backups, logs, and apt
+  devbox clean --orphans   Remove leftover folders from uninstalled AI CLIs
 
 Removing Tailscale cuts this server off your tailnet — if you are
 connected over Tailscale SSH, run that removal from the console or
