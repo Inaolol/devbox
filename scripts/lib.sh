@@ -15,6 +15,12 @@ APT_REPOS_DIRTY=0
 DEVBOX_CONFIG_FILE="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
 DEVBOX_INSTALL_LOG_MAX_BYTES=5242880
 
+_DEVBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r $_DEVBOX_LIB_DIR/ai-tools.sh ]]; then
+  # shellcheck source=scripts/ai-tools.sh
+  source "$_DEVBOX_LIB_DIR/ai-tools.sh"
+fi
+
 has_tty() {
   ( : </dev/tty ) 2>/dev/null
 }
@@ -463,11 +469,15 @@ verify_sha256() {
 load_devbox_config() {
   DEVBOX_CFG_WITHOUT_AI=0
   DEVBOX_CFG_WITHOUT_TAILSCALE=0
+  DEVBOX_CFG_WITHOUT_DOCKER=0
+  DEVBOX_CFG_WITHOUT_FONTS=0
+  DEVBOX_CFG_AI_TOOLS=""
+  DEVBOX_CFG_AI_TOOLS_SET=0
 
   local cfg="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
   [[ -r $cfg ]] || return 0
 
-  local key val
+  local key val normalized
   while IFS='=' read -r key val || [[ -n $key || -n ${val:-} ]]; do
     key="${key#"${key%%[![:space:]]*}"}"
     key="${key%"${key##*[![:space:]]}"}"
@@ -488,14 +498,57 @@ load_devbox_config() {
           DEVBOX_CFG_WITHOUT_TAILSCALE="$val"
         fi
         ;;
+      WITHOUT_DOCKER)
+        if [[ $val == "0" || $val == "1" ]]; then
+          DEVBOX_CFG_WITHOUT_DOCKER="$val"
+        fi
+        ;;
+      WITHOUT_FONTS)
+        if [[ $val == "0" || $val == "1" ]]; then
+          DEVBOX_CFG_WITHOUT_FONTS="$val"
+        fi
+        ;;
+      AI_TOOLS)
+        if [[ -z $val ]]; then
+          DEVBOX_CFG_AI_TOOLS=""
+          DEVBOX_CFG_AI_TOOLS_SET=1
+        elif normalized="$(normalize_ai_tools_csv "$val" 2>/dev/null)"; then
+          DEVBOX_CFG_AI_TOOLS="$normalized"
+          DEVBOX_CFG_AI_TOOLS_SET=1
+        fi
+        ;;
     esac
   done <"$cfg"
+}
+
+save_devbox_config() {
+  (( ${DRY_RUN:-0} == 0 )) || return 0
+
+  local cfg="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
+  local cfg_dir tmp
+  cfg_dir="${cfg%/*}"
+  if [[ $cfg == */* && -n $cfg_dir ]]; then
+    mkdir -p "$cfg_dir"
+  fi
+  tmp="$(mktemp "${cfg}.XXXXXX")"
+  if ! {
+    printf 'WITHOUT_AI=%s\nWITHOUT_TAILSCALE=%s\nWITHOUT_DOCKER=%s\nWITHOUT_FONTS=%s\n' \
+      "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_WITHOUT_TAILSCALE" \
+      "$DEVBOX_CFG_WITHOUT_DOCKER" "$DEVBOX_CFG_WITHOUT_FONTS"
+    if (( DEVBOX_CFG_AI_TOOLS_SET == 1 )); then
+      printf 'AI_TOOLS=%s\n' "$DEVBOX_CFG_AI_TOOLS"
+    fi
+  } >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$cfg"
 }
 
 set_devbox_config_flag() {
   local key="${1:-}" val="${2:-}"
   case "$key" in
-    WITHOUT_AI|WITHOUT_TAILSCALE) ;;
+    WITHOUT_AI|WITHOUT_TAILSCALE|WITHOUT_DOCKER|WITHOUT_FONTS) ;;
     *)
       echo "Unknown devbox config key: $key" >&2
       return 1
@@ -510,21 +563,82 @@ set_devbox_config_flag() {
   case "$key" in
     WITHOUT_AI) DEVBOX_CFG_WITHOUT_AI="$val" ;;
     WITHOUT_TAILSCALE) DEVBOX_CFG_WITHOUT_TAILSCALE="$val" ;;
+    WITHOUT_DOCKER) DEVBOX_CFG_WITHOUT_DOCKER="$val" ;;
+    WITHOUT_FONTS) DEVBOX_CFG_WITHOUT_FONTS="$val" ;;
   esac
 
-  (( ${DRY_RUN:-0} == 0 )) || return 0
+  save_devbox_config
+}
 
-  local cfg="${DEVBOX_CONFIG_FILE:-$HOME/.config/devbox/config}"
-  local cfg_dir tmp
-  cfg_dir="${cfg%/*}"
-  if [[ $cfg == */* && -n $cfg_dir ]]; then
-    mkdir -p "$cfg_dir"
+set_devbox_ai_tools() {
+  local raw="${1:-}" normalized=""
+  if [[ -n $raw ]]; then
+    normalized="$(normalize_ai_tools_csv "$raw")" || return 1
   fi
-  tmp="$(mktemp "${cfg}.XXXXXX")"
-  if ! printf 'WITHOUT_AI=%s\nWITHOUT_TAILSCALE=%s\n' \
-    "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_WITHOUT_TAILSCALE" >"$tmp"; then
-    rm -f "$tmp"
-    return 1
+
+  load_devbox_config
+  DEVBOX_CFG_AI_TOOLS="$normalized"
+  DEVBOX_CFG_AI_TOOLS_SET=1
+  if [[ -z $normalized ]]; then
+    DEVBOX_CFG_WITHOUT_AI=1
+  else
+    DEVBOX_CFG_WITHOUT_AI=0
   fi
-  mv -f "$tmp" "$cfg"
+  save_devbox_config
+}
+
+add_devbox_ai_tools() {
+  load_devbox_config
+  local -a current=()
+  local -A merged=()
+  mapfile -t current < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
+
+  local item id
+  for item in "${current[@]}"; do
+    [[ -n $item ]] && merged[$item]=1
+  done
+  for item in "$@"; do
+    id="$(canonical_ai_tool "$item")" || return 1
+    merged[$id]=1
+  done
+
+  local joined="" tool
+  for tool in "${DEVBOX_AI_TOOLS[@]}"; do
+    if [[ -n ${merged[$tool]:-} ]]; then
+      if [[ -z $joined ]]; then
+        joined="$tool"
+      else
+        joined="${joined},${tool}"
+      fi
+    fi
+  done
+  set_devbox_ai_tools "$joined"
+}
+
+remove_devbox_ai_tools() {
+  load_devbox_config
+  local -a current=()
+  local -A keep=()
+  mapfile -t current < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
+
+  local item id
+  for item in "${current[@]}"; do
+    [[ -n $item ]] && keep[$item]=1
+  done
+  for item in "$@"; do
+    id="$(canonical_ai_tool "$item")" || return 1
+    unset 'keep[$id]'
+  done
+
+  local joined="" tool
+  for tool in "${DEVBOX_AI_TOOLS[@]}"; do
+    if [[ -n ${keep[$tool]:-} ]]; then
+      if [[ -z $joined ]]; then
+        joined="$tool"
+      else
+        joined="${joined},${tool}"
+      fi
+    fi
+  done
+  set_devbox_ai_tools "$joined"
 }

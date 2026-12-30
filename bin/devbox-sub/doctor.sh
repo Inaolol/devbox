@@ -102,7 +102,9 @@ check_system_and_services() {
       add_hint "sudo systemctl enable --now ssh"
     fi
 
-    if systemctl is-active --quiet docker 2>/dev/null; then
+    if (( DEVBOX_CFG_WITHOUT_DOCKER == 1 )); then
+      ok "Docker: skipped (WITHOUT_DOCKER=1)"
+    elif systemctl is-active --quiet docker 2>/dev/null; then
       ok "Docker service: active"
     else
       err_item "Docker service: inactive"
@@ -112,12 +114,14 @@ check_system_and_services() {
     warn_item "Services: systemctl not available"
   fi
 
-  local current_user="${USER:-$(id -un)}"
-  if id -nG "$current_user" 2>/dev/null | grep -qw 'docker'; then
-    ok "Docker group: $current_user is in docker group"
-  else
-    warn_item "Docker group: $current_user is not in docker group"
-    add_hint "newgrp docker  # or open a new login shell"
+  if (( DEVBOX_CFG_WITHOUT_DOCKER == 0 )); then
+    local current_user="${USER:-$(id -un)}"
+    if id -nG "$current_user" 2>/dev/null | grep -qw 'docker'; then
+      ok "Docker group: $current_user is in docker group"
+    else
+      warn_item "Docker group: $current_user is not in docker group"
+      add_hint "newgrp docker  # or open a new login shell"
+    fi
   fi
 
   local pam_env="${PAM_ENV_FILE:-/etc/security/pam_env.conf}"
@@ -270,10 +274,49 @@ check_devbox_state() {
   local -a opted_out=()
   (( DEVBOX_CFG_WITHOUT_AI == 1 )) && opted_out+=("WITHOUT_AI=1")
   (( DEVBOX_CFG_WITHOUT_TAILSCALE == 1 )) && opted_out+=("WITHOUT_TAILSCALE=1")
+  (( DEVBOX_CFG_WITHOUT_DOCKER == 1 )) && opted_out+=("WITHOUT_DOCKER=1")
+  (( DEVBOX_CFG_WITHOUT_FONTS == 1 )) && opted_out+=("WITHOUT_FONTS=1")
   if (( ${#opted_out[@]} > 0 )); then
     ok "Opted-out components ($DEVBOX_CONFIG_FILE): ${opted_out[*]}"
   else
     ok "Opted-out components: none"
+  fi
+
+  if (( DEVBOX_CFG_WITHOUT_AI == 1 )); then
+    ok "AI CLIs: skipped (WITHOUT_AI=1)"
+  elif (( DEVBOX_CFG_AI_TOOLS_SET == 1 )); then
+    local -a selected_ai=() present_ai=() missing_ai=()
+    local ai_id ai_bin
+    mapfile -t selected_ai < <(resolve_effective_ai_tools "$DEVBOX_CFG_WITHOUT_AI" "$DEVBOX_CFG_AI_TOOLS_SET" "$DEVBOX_CFG_AI_TOOLS")
+    for ai_id in "${selected_ai[@]}"; do
+      ai_bin="$(ai_tool_binary "$ai_id")"
+      if command -v "$ai_bin" >/dev/null 2>&1; then
+        present_ai+=("$ai_id")
+      else
+        missing_ai+=("$ai_id")
+      fi
+    done
+    if (( ${#present_ai[@]} > 0 )); then
+      ok "AI CLIs installed: ${present_ai[*]}"
+    fi
+    if (( ${#missing_ai[@]} > 0 )); then
+      warn_item "AI CLIs missing from PATH: ${missing_ai[*]}"
+      add_hint "devbox install ${missing_ai[*]}"
+    fi
+  else
+    local -a detected_ai=()
+    local ai_id ai_bin
+    for ai_id in "${DEVBOX_AI_TOOLS[@]}"; do
+      ai_bin="$(ai_tool_binary "$ai_id")"
+      if command -v "$ai_bin" >/dev/null 2>&1; then
+        detected_ai+=("$ai_id")
+      fi
+    done
+    if (( ${#detected_ai[@]} > 0 )); then
+      ok "AI CLIs installed: ${detected_ai[*]}"
+    else
+      ok "AI CLIs: default set (run 'devbox install ai' to customize)"
+    fi
   fi
 
   local migration_dir="$DEVBOX_PATH/migrations"

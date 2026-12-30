@@ -262,6 +262,51 @@ STUB
 
   ! set_devbox_config_flag BAD_KEY 1 2>/dev/null
   ! set_devbox_config_flag WITHOUT_AI 2 2>/dev/null
+
+  # AI tool helpers and extended config keys (WITHOUT_DOCKER, WITHOUT_FONTS, AI_TOOLS).
+  [[ $(canonical_ai_tool claude) == "claude-code" ]]
+  [[ $(canonical_ai_tool agy) == "antigravity-cli" ]]
+  [[ $(canonical_ai_tool antigravity) == "antigravity-cli" ]]
+  ! canonical_ai_tool unknown-ai 2>/dev/null
+  [[ $(normalize_ai_tools_csv "agy, opencode, claude, opencode") == "opencode,claude-code,antigravity-cli" ]]
+  [[ -z $(normalize_ai_tools_csv "none") ]]
+  [[ $(normalize_ai_tools_csv "all") == "opencode,claude-code,codex,antigravity-cli,pi,hunk" ]]
+  ! normalize_ai_tools_csv "opencode,nope" 2>/dev/null
+  ! normalize_ai_tools_csv "none,opencode" 2>/dev/null
+
+  rm -f "$DEVBOX_CONFIG_FILE"
+  set_devbox_config_flag WITHOUT_DOCKER 1
+  set_devbox_config_flag WITHOUT_FONTS 1
+  set_devbox_ai_tools "agy, opencode"
+  load_devbox_config
+  (( DEVBOX_CFG_WITHOUT_DOCKER == 1 && DEVBOX_CFG_WITHOUT_FONTS == 1 && DEVBOX_CFG_WITHOUT_AI == 0 && DEVBOX_CFG_AI_TOOLS_SET == 1 ))
+  [[ $DEVBOX_CFG_AI_TOOLS == "opencode,antigravity-cli" ]]
+
+  add_devbox_ai_tools codex
+  load_devbox_config
+  [[ $DEVBOX_CFG_AI_TOOLS == "opencode,codex,antigravity-cli" ]]
+
+  remove_devbox_ai_tools opencode antigravity-cli
+  load_devbox_config
+  [[ $DEVBOX_CFG_AI_TOOLS == "codex" ]]
+  (( DEVBOX_CFG_WITHOUT_AI == 0 ))
+
+  remove_devbox_ai_tools codex
+  load_devbox_config
+  [[ -z $DEVBOX_CFG_AI_TOOLS ]]
+  (( DEVBOX_CFG_AI_TOOLS_SET == 1 && DEVBOX_CFG_WITHOUT_AI == 1 ))
+
+  # Corrupt AI_TOOLS line is ignored cleanly without breaking config load.
+  printf 'WITHOUT_AI=0\nAI_TOOLS=opencode,bogus\n' >"$DEVBOX_CONFIG_FILE"
+  load_devbox_config
+  (( DEVBOX_CFG_AI_TOOLS_SET == 0 && DEVBOX_CFG_WITHOUT_AI == 0 ))
+
+  # mise_config_has_tool checks [tools] entries including quoted keys.
+  mkdir -p "$work/mise"
+  printf '[tools]\nopencode = "latest"\n"aqua:modem-dev/hunk" = "latest"\n\n[settings]\ncodex = "ignored"\n' >"$work/mise/config.toml"
+  MISE_GLOBAL_CONFIG_FILE="$work/mise/config.toml" mise_config_has_tool opencode
+  MISE_GLOBAL_CONFIG_FILE="$work/mise/config.toml" mise_config_has_tool hunk
+  ! MISE_GLOBAL_CONFIG_FILE="$work/mise/config.toml" mise_config_has_tool codex
 )
 
 # OS detection tests (independent of host).
