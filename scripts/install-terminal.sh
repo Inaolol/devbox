@@ -17,6 +17,9 @@ setup_terminal_apt_repos() {
 }
 
 install_nerd_font() {
+  if (( ${WITHOUT_FONTS:-0} == 1 )); then
+    return 0
+  fi
   local font_dir="$HOME/.local/share/fonts/JetBrainsMonoNerdFont"
   compgen -G "$font_dir/*.ttf" >/dev/null 2>&1 && return 0
 

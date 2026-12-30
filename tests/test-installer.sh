@@ -97,6 +97,39 @@ STUB
     ! grep -q 'apt-get upgrade -y' <<<"$dry_other"
     ! grep -q 'upgrade --global --yes' <<<"$dry_other"
   done
+
+  # Granular flags: --without-docker, --without-fonts, --ai-tools, and conflicts.
+  dry_custom="$(bash "$ROOT/install.sh" --dry-run --only ai --ai-tools opencode,agy 2>/dev/null)"
+  grep -q 'AI tools:   opencode antigravity-cli' <<<"$dry_custom"
+
+  # Run on a fresh HOME so DEVBOX_UPDATE=0.
+  rm -f "$HOME/.local/state/devbox/installed" "$HOME/.config/devbox/config"
+  dry_no_docker="$(bash "$ROOT/install.sh" --dry-run --without-docker --without-fonts --ai-tools none 2>/dev/null)"
+  grep -q 'Skipped:    docker ai' <<<"$dry_no_docker"
+  ! grep -q 'download.docker.com' <<<"$dry_no_docker"
+  ! grep -q 'download and verify JetBrainsMono Nerd Font' <<<"$dry_no_docker"
+
+  dry_ai_all="$(bash "$ROOT/install.sh" --dry-run --ai-tools all 2>/dev/null)"
+  grep -q 'AI tools:   opencode claude-code codex antigravity-cli pi hunk' <<<"$dry_ai_all"
+
+  set +e
+  bash "$ROOT/install.sh" --dry-run --ai-tools bogus >/dev/null 2>&1
+  rc_bad_ai=$?
+  bash "$ROOT/install.sh" --dry-run --without-ai --ai-tools opencode >/dev/null 2>&1
+  rc_conflict_1=$?
+  bash "$ROOT/install.sh" --dry-run --with-ai --ai-tools none >/dev/null 2>&1
+  rc_conflict_2=$?
+  set -e
+  (( rc_bad_ai == 2 && rc_conflict_1 == 2 && rc_conflict_2 == 2 ))
+
+  # Interactive fresh install via DEVBOX_PROMPT_TTY.
+  # Answers: Docker=n, Tailscale=y, AI=y (choose), opencode=y, claude-code=n, codex=n, antigravity-cli=y, pi=n, hunk=n, fonts=n.
+  printf 'n\ny\ny\ny\nn\nn\ny\nn\nn\nn\n' >"$work/answers"
+  dry_interactive="$(DEVBOX_PROMPT_TTY="$work/answers" bash "$ROOT/install.sh" --dry-run --interactive 2>/dev/null)"
+  grep -q 'Components: base tailscale terminal ai configs services' <<<"$dry_interactive"
+  grep -q 'AI tools:   opencode antigravity-cli' <<<"$dry_interactive"
+  grep -q 'Skipped:    docker' <<<"$dry_interactive"
+  ! grep -q 'download and verify JetBrainsMono Nerd Font' <<<"$dry_interactive"
 )
 
 # install-base.sh: package list and pam_env.conf warning when PATH exists without mise/shims.
@@ -288,14 +321,30 @@ STUB
   for s in .agents/skills .claude/skills .codex/skills .gemini/antigravity-cli/skills .pi/agent/skills; do
     [[ -d $HOME/$s ]]
   done
-  grep -q '^use --global --yes node pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
+  grep -q '^use --global --yes node opencode claude-code codex antigravity-cli pi aqua:modem-dev/hunk' "$MISE_CALLS"
   ! grep -q '^upgrade ' "$MISE_CALLS"
   : >"$MISE_CALLS"
   ai_out="$(DEVBOX_UPDATE=1 install_ai 2>&1)"
   grep -q 'No API keys are stored' <<<"$ai_out"
-  grep -q '^use --global --yes node pi opencode claude-code codex antigravity-cli aqua:modem-dev/hunk' "$MISE_CALLS"
+  grep -q '^use --global --yes node opencode claude-code codex antigravity-cli pi aqua:modem-dev/hunk' "$MISE_CALLS"
   ! grep -q '^upgrade ' "$MISE_CALLS"
   grep -q "alias mup='MISE_MINIMUM_RELEASE_AGE=0 mise up'" "$ROOT/configs/shell/devbox-server"
+
+  # Subset AI install creates only matching skill dirs and installs only selected tools.
+  HOME="$work/home-subset"
+  mkdir -p "$HOME"
+  : >"$MISE_CALLS"
+  DEVBOX_SELECTED_AI_TOOLS="opencode,antigravity-cli" install_ai >/dev/null 2>&1
+  [[ -d $HOME/.agents/skills && -d $HOME/.gemini/antigravity-cli/skills ]]
+  [[ ! -e $HOME/.claude/skills && ! -e $HOME/.codex/skills && ! -e $HOME/.pi/agent/skills ]]
+  grep -qx 'use --global --yes node opencode antigravity-cli' "$MISE_CALLS"
+
+  # WITHOUT_FONTS=1 skips Nerd Font download/install.
+  HOME="$work/home-nofonts"
+  mkdir -p "$HOME"
+  DRY_RUN=1 WITHOUT_FONTS=1 install_nerd_font >"$work/nofonts.out"
+  [[ ! -s $work/nofonts.out ]]
+  HOME="$work/home"
 
   out_update="$(DEVBOX_UPDATE=1 install_services 2>&1)"
   [[ "$("$HOME/.local/bin/devbox" ping)" == "devbox:ping" ]]

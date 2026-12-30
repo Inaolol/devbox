@@ -91,6 +91,8 @@ grep -q 'bootstrap.sh' "$ROOT/bin/devbox-sub/update.sh"
   cp "$ROOT/bin/devbox" "$devbox_root/bin/devbox"
   cp "$ROOT/bin/devbox-sub/"*.sh "$devbox_root/bin/devbox-sub/"
   cp "$ROOT/scripts/lib.sh" "$devbox_root/scripts/lib.sh"
+  cp "$ROOT/scripts/ai-tools.sh" "$devbox_root/scripts/ai-tools.sh"
+  cp "$ROOT/scripts/install-terminal.sh" "$devbox_root/scripts/install-terminal.sh"
   printf '\nfind_mise() { command -v mise; }\n' >>"$devbox_root/scripts/lib.sh"
   cat >"$devbox_root/install.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -144,13 +146,37 @@ STUB
   ! PATH="$work/bin:$PATH" bash -c 'source "$1"; confirm_action "Proceed?"' _ "$devbox_root/bin/devbox-sub/common.sh" </dev/null >/dev/null
 
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install tailscale
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install docker
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install ai
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install configs
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install all
   grep -qx -- '--only tailscale' "$INSTALL_CALLS"
+  grep -qx -- '--only docker' "$INSTALL_CALLS"
   grep -qx -- '--only ai' "$INSTALL_CALLS"
   grep -qx -- '--only configs' "$INSTALL_CALLS"
-  grep -qx -- '--with-ai --with-tailscale' "$INSTALL_CALLS"
+  grep -qx -- '--with-docker --with-tailscale --with-ai --ai-tools all --with-fonts --yes' "$INSTALL_CALLS"
+
+  # Granular AI tool installs update mise and persist AI_TOOLS.
+  mkdir -p "$HOME/.config/devbox"
+  rm -f "$HOME/.config/devbox/config"
+  : >"$MISE_CALLS"
+  printf 'WITHOUT_AI=1\nWITHOUT_TAILSCALE=0\nWITHOUT_DOCKER=0\nWITHOUT_FONTS=0\nAI_TOOLS=\n' >"$HOME/.config/devbox/config"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install opencode >/dev/null
+  grep -qx 'use --global --yes node opencode' "$MISE_CALLS"
+  grep -qx 'AI_TOOLS=opencode' "$HOME/.config/devbox/config"
+  grep -qx 'WITHOUT_AI=0' "$HOME/.config/devbox/config"
+  : >"$MISE_CALLS"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install claude agy >/dev/null
+  grep -qx 'use --global --yes node claude-code antigravity-cli' "$MISE_CALLS"
+  grep -qx 'AI_TOOLS=opencode,claude-code,antigravity-cli' "$HOME/.config/devbox/config"
+
+  # devbox install fonts installs Nerd Font (or skips download when already present) and clears WITHOUT_FONTS.
+  mkdir -p "$HOME/.local/share/fonts/JetBrainsMonoNerdFont"
+  : >"$HOME/.local/share/fonts/JetBrainsMonoNerdFont/JetBrains.ttf"
+  printf 'WITHOUT_AI=0\nWITHOUT_TAILSCALE=0\nWITHOUT_DOCKER=0\nWITHOUT_FONTS=1\n' >"$HOME/.config/devbox/config"
+  PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install fonts >/dev/null
+  grep -qx 'WITHOUT_FONTS=0' "$HOME/.config/devbox/config"
+  rm -f "$HOME/.config/devbox/config"
 
   set +e
   PATH="$work/bin:$PATH" "$devbox_root/bin/devbox" install bogus >/dev/null 2>&1
@@ -243,6 +269,40 @@ STUB
   sock_out="$("$ROOT/bin/devbox" doctor)"
   grep -q 'SSH service: active' <<<"$sock_out"
   grep -q 'Summary: 0 errors, 0 warnings' <<<"$sock_out"
+
+  # devbox doctor honors WITHOUT_DOCKER=1 even when docker service is inactive, and checks explicit AI_TOOLS.
+  mkdir -p "$HOME/.config/devbox"
+  cat >"$work/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+[[ "$*" == "is-active --quiet ssh.socket" ]]
+STUB
+  chmod +x "$work/bin/systemctl"
+  mkdir -p "$work/sysbin"
+  for util in bash dirname cat grep head uname awk sed env; do
+    ln -snf "$(command -v "$util")" "$work/sysbin/$util"
+  done
+  printf 'WITHOUT_DOCKER=1\nWITHOUT_AI=0\nAI_TOOLS=opencode\n' >"$HOME/.config/devbox/config"
+  set +e
+  ai_miss_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
+  rc_ai_miss=$?
+  set -e
+  (( rc_ai_miss == 0 ))
+  grep -q 'Docker: skipped (WITHOUT_DOCKER=1)' <<<"$ai_miss_out"
+  grep -q 'AI CLIs missing from PATH: opencode' <<<"$ai_miss_out"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin/opencode"
+  chmod +x "$work/bin/opencode"
+  ai_ok_out="$(PATH="$work/bin:$work/sysbin" "$ROOT/bin/devbox" doctor)"
+  grep -q 'AI CLIs installed: opencode' <<<"$ai_ok_out"
+  grep -q 'Summary: 0 errors, 0 warnings' <<<"$ai_ok_out"
+  rm -f "$HOME/.config/devbox/config" "$work/bin/opencode"
+  cat >"$work/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "is-active --quiet ssh.socket"|"is-active --quiet docker") exit 0 ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$work/bin/systemctl"
 
   rm -f "$HOME/.config/devbox/startup.sh"
   set +e
