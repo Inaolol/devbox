@@ -191,7 +191,7 @@ _prompt_ai_tool_selection() {
   local -a chosen=()
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     label="$(ai_tool_label "$tool")"
-    _prompt_read "  Do you want $label ($tool)? [y/N] " "$prompt_tty" ans
+    _prompt_read "  Do you want $label? [y/N] " "$prompt_tty" ans
     if [[ $ans == [yY] || $ans == [yY][eE][sS] ]]; then
       chosen+=("$tool")
     fi

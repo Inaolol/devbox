@@ -201,19 +201,24 @@ pick_ai_tools_to_remove() {
   require_gum
   mise_inventory_load
   local -a options=() paths=()
-  local tool label state
+  local -A label_to_id=()
+  local tool label state display
 
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     state="$(ai_tool_install_state "$tool")"
     label="$(ai_tool_label "$tool")"
     case "$state" in
       installed:*|unused:*)
-        options+=("$(printf '%-16s %s' "$tool" "$label")")
+        display="$label"
+        options+=("$display")
+        label_to_id[$display]="$tool"
         ;;
       *)
         mapfile -t paths < <(collect_existing_ai_tool_paths "$tool")
         if (( ${#paths[@]} > 0 )); then
-          options+=("$(printf '%-16s %s [folders only]' "$tool" "$label")")
+          display="$label [folders only]"
+          options+=("$display")
+          label_to_id[$display]="$tool"
         fi
         ;;
     esac
@@ -231,8 +236,8 @@ pick_ai_tools_to_remove() {
   local line id
   while IFS= read -r line; do
     [[ -n $line ]] || continue
-    id="${line%%[[:space:]]*}"
-    chosen+=("$id")
+    id="${label_to_id[$line]:-}"
+    [[ -n $id ]] && chosen+=("$id")
   done <<<"$raw_choices"
 
   remove_ai_tools subset "${chosen[@]}"

@@ -70,6 +70,7 @@ pick_ai_tools_interactive() {
   require_gum
   mise_inventory_load
   local -a options=()
+  local -A label_to_id=()
   local tool label state
   for tool in "${DEVBOX_AI_TOOLS[@]}"; do
     state="$(ai_tool_install_state "$tool")"
@@ -77,7 +78,8 @@ pick_ai_tools_interactive() {
       installed:*) continue ;;
     esac
     label="$(ai_tool_label "$tool")"
-    options+=("$(printf '%-16s %s' "$tool" "$label")")
+    options+=("$label")
+    label_to_id[$label]="$tool"
   done
 
   if (( ${#options[@]} == 0 )); then
@@ -92,8 +94,8 @@ pick_ai_tools_interactive() {
   local line id
   while IFS= read -r line; do
     [[ -n $line ]] || continue
-    id="${line%%[[:space:]]*}"
-    chosen+=("$id")
+    id="${label_to_id[$line]:-}"
+    [[ -n $id ]] && chosen+=("$id")
   done <<<"$raw_choices"
 
   install_ai_subset "${chosen[@]}"
